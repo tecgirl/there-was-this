@@ -1,0 +1,595 @@
+(function () {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  let data = null; // { totals, folders, unfiled, mutes }
+  let scope = 'all'; // all | unread | starred | feed:<id> | folder:<id>
+  let items = [];
+  let selectedId = null;
+  let readerToken = 0;
+  const collapsed = new Set(JSON.parse(localStorage.getItem('twt-collapsed') || '[]'));
+
+  // ---------- helpers ----------
+
+  async function api(path, { method = 'GET', body, text = false } = {}) {
+    const opts = { method, headers: {} };
+    if (body !== undefined) {
+      if (text) {
+        opts.headers['content-type'] = 'text/x-opml';
+        opts.body = body;
+      } else {
+        opts.headers['content-type'] = 'application/json';
+        opts.body = JSON.stringify(body);
+      }
+    }
+    const res = await fetch('/api' + path, opts);
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
+      throw new Error(msg);
+    }
+    return res.status === 204 ? null : res.json();
+  }
+
+  let toastTimer;
+  function toast(msg) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (el.hidden = true), 3800);
+  }
+
+  function setStatus(msg) {
+    $('#status').textContent = msg;
+  }
+
+  function relTime(ts) {
+    const mins = Math.round((Date.now() - ts) / 60000);
+    if (mins < 1) return 'just now';
+    if (mins < 60) return `${mins}m ago`;
+    const hrs = Math.round(mins / 60);
+    if (hrs < 48) return `${hrs}h ago`;
+    return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  const fullDate = (ts) => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  function scopeName() {
+    if (scope === 'all') return 'All stories';
+    if (scope === 'unread') return 'Unread';
+    if (scope === 'starred') return 'Starred';
+    const [type, id] = scope.split(':');
+    if (type === 'feed') {
+      const f = data.folders.flatMap((x) => x.feeds).concat(data.unfiled).find((x) => String(x.id) === id);
+      return f ? f.title : 'Feed';
+    }
+    const folder = data.folders.find((x) => String(x.id) === id);
+    return folder ? folder.name : 'Folder';
+  }
+
+  // ---------- sidebar ----------
+
+  function folderBlock(key, name, unread, feeds) {
+    const isCollapsed = collapsed.has(key);
+    const scoped = key !== 'unfiled' && scope === 'folder:' + key;
+    let h = `<div class="folder-row ${scoped ? 'active' : ''}">
+      <span class="chev" data-collapse="${esc(key)}" title="Collapse">${isCollapsed ? '▸' : '▾'}</span>
+      <span class="name" data-folder="${esc(key)}">${esc(name)}</span>
+      <span class="count ${unread ? 'hot' : ''}">${unread || ''}</span></div>`;
+    if (!isCollapsed) {
+      for (const f of feeds) {
+        h += `<button class="feed-row ${scope === 'feed:' + f.id ? 'active' : ''} ${f.lastError ? 'error' : ''}" data-feed="${f.id}" title="${esc(f.lastError || f.xmlUrl)}">
+          <span class="name">${esc(f.title)}</span><span class="count ${f.unread ? 'hot' : ''}">${f.unread || ''}</span></button>`;
+      }
+    }
+    return h;
+  }
+
+  function renderSidebar() {
+    const unreadNav = data.totals.unread;
+    const navRow = (key, label, count, hot) =>
+      `<button class="nav-row ${scope === key ? 'active' : ''}" data-scope="${key}"><span>${label}</span><span class="count ${hot ? 'hot' : ''}">${count || ''}</span></button>`;
+
+    let h = `<div class="section-label">Reading</div>
+      ${navRow('all', 'All stories', '')}
+      ${navRow('unread', 'Unread', unreadNav, unreadNav > 0)}
+      ${navRow('starred', 'Starred', data.totals.starred)}`;
+
+    h += `<div class="section-label">Folders</div>`;
+    for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
+    if (data.unfiled.length) {
+      h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
+    }
+
+    h += `<div class="section-label">Mute filters</div>`;
+    if (!data.mutes.length) {
+      h += `<div class="mute-row" style="color:var(--muted)">None yet. Use “Mute…” in the reader.</div>`;
+    }
+    for (const m of data.mutes) {
+      const feed = m.feedId ? data.folders.flatMap((x) => x.feeds).concat(data.unfiled).find((x) => x.id === m.feedId) : null;
+      h += `<div class="mute-row"><span>“${esc(m.phrase)}”${feed ? ` · ${esc(feed.title)}` : ''}${m.wholeWord ? '' : ' · any part of a word'}</span>
+        <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`;
+    }
+
+    const options = [`<option value="">Unfiled</option>`]
+      .concat(data.folders.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`))
+      .join('');
+    h += `<div class="section-label">Add a feed</div>
+      <form id="addFeed" class="add-form">
+        <input name="url" type="text" placeholder="https://example.com/feed.xml" required>
+        <div class="row"><select name="folderId">${options}</select><button>Add</button></div>
+      </form>`;
+    $('#sidebar').innerHTML = h;
+  }
+
+  // ---------- story list ----------
+
+  function renderList() {
+    let h = `<div class="list-head"><h2>${esc(scopeName())}</h2><button id="markAll" type="button">Mark all read</button></div>`;
+    if (!items.length) {
+      h += `<div class="empty">Nothing here yet. Try another folder, or press Refresh.</div>`;
+    }
+    for (const it of items) {
+      h += `<div class="story ${it.read ? '' : 'unread'} ${it.id === selectedId ? 'selected' : ''}" data-item="${it.id}" tabindex="0">
+        <span class="dot"></span>
+        <div class="kicker">${esc(it.feedTitle)}</div>
+        <h3>${esc(it.title)}</h3>
+        <p class="dek">${esc(it.excerpt)}</p>
+        <div class="meta"><span>${relTime(it.published)}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}
+          <span class="spacer"></span>
+          <button class="star ${it.starred ? 'on' : ''}" data-star="${it.id}" title="${it.starred ? 'Unstar' : 'Star'}">${it.starred ? '★' : '☆'}</button>
+        </div>
+      </div>`;
+    }
+    $('#list').innerHTML = h;
+  }
+
+  async function loadItems() {
+    const r = await api(`/items?scope=${encodeURIComponent(scope)}`);
+    items = r.items;
+    renderList();
+  }
+
+  async function loadFeeds() {
+    data = await api('/feeds');
+    renderSidebar();
+  }
+
+  function setScope(next) {
+    scope = next;
+    selectedId = null;
+    renderSidebar();
+    $('#reader').innerHTML = `<div class="placeholder">Choose a story to read.</div>`;
+    loadItems().catch((e) => toast(e.message));
+  }
+
+  // ---------- reader ----------
+
+  function renderRelated(related) {
+    if (!related.length) return '';
+    return `<section class="related"><h4>Related coverage</h4>
+      ${related.map((r) => `<a href="#" data-item="${r.id}"><span>${esc(r.feedTitle)} · ${relTime(r.published)}</span><h5>${esc(r.title)}</h5></a>`).join('')}
+    </section>`;
+  }
+
+  async function openItem(id) {
+    selectedId = id;
+    const token = ++readerToken;
+    document.querySelectorAll('.story').forEach((el) => el.classList.toggle('selected', Number(el.dataset.item) === id));
+    const row = items.find((i) => i.id === id);
+    if (row) row.read = true;
+    $('#reader').innerHTML = `<div class="placeholder">Opening story…</div>`;
+    api(`/items/${id}/read`, { method: 'POST', body: { read: true } }).then(() => loadFeeds()).catch(() => {});
+
+    try {
+      const [d, rd] = await Promise.all([api(`/items/${id}`), api(`/items/${id}/reader`)]);
+      if (token !== readerToken) return; // the reader moved on to another story
+      renderReader(d, rd);
+      renderList();
+    } catch (e) {
+      $('#reader').innerHTML = `<div class="placeholder">${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderReader(d, rd) {
+    const byline = [rd.byline || d.author, fullDate(d.published)].filter(Boolean).join(' · ');
+    $('#reader').innerHTML = `<div class="reader-inner">
+      <div class="kicker">${esc(d.feedTitle)}</div>
+      <h1>${esc(rd.title || d.title)}</h1>
+      <div class="byline">${esc(byline)}${rd.source === 'feed' ? ' · showing the feed’s own summary' : ''}</div>
+      <div class="actions">
+        <button id="shareBtn" type="button">Share link</button>
+        <a class="button" href="${esc(d.url)}" target="_blank" rel="noopener">Original ↗</a>
+        <button id="starBtn" type="button">${d.starred ? '★ Starred' : '☆ Star'}</button>
+        <button id="readBtn" type="button">${d.read ? 'Mark unread' : 'Mark read'}</button>
+        <button id="muteToggle" type="button">Mute…</button>
+      </div>
+      <form class="mute-box" id="muteBox">
+        <input name="phrase" placeholder="word or phrase" required minlength="2" size="18">
+        <label><input type="checkbox" name="wholeWord" checked> whole word</label>
+        <label><input type="checkbox" name="thisFeed"> only from ${esc(d.feedTitle)}</label>
+        <button type="submit">Mute</button>
+      </form>
+      <div class="body">${rd.html}</div>
+      ${renderRelated(d.related || [])}
+    </div>`;
+    const reader = $('#reader');
+    reader.scrollTop = 0;
+    reader.querySelectorAll('.body a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+    reader.dataset.item = d.id;
+    reader.dataset.feedId = d.feedId;
+    reader.dataset.url = d.url || '';
+    reader.dataset.title = d.title;
+    reader.dataset.read = d.read ? '1' : '0';
+    reader.dataset.starred = d.starred ? '1' : '0';
+  }
+
+  async function share() {
+    const reader = $('#reader');
+    const url = reader.dataset.url || location.href;
+    const title = reader.dataset.title;
+    if (navigator.share) {
+      try {
+        await navigator.share({ title, url });
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Link copied');
+    } catch {
+      window.prompt('Copy this link', url);
+    }
+  }
+
+  // ---------- actions ----------
+
+  async function refresh() {
+    setStatus('Refreshing feeds… this can take a minute');
+    try {
+      await api('/refresh', { method: 'POST' });
+      toast('Feeds refreshed');
+    } catch (e) {
+      toast(e.message);
+    }
+    setStatus('');
+    await loadFeeds();
+    await loadItems();
+  }
+
+  async function createMute(form) {
+    const reader = $('#reader');
+    const phrase = form.phrase.value.trim();
+    const body = {
+      phrase,
+      wholeWord: form.wholeWord.checked,
+      feedId: form.thisFeed.checked ? Number(reader.dataset.feedId) : null,
+    };
+    try {
+      const r = await api('/mutes', { method: 'POST', body });
+      toast(`Muted “${phrase}”. Matching stories are hidden from every list.`);
+      await loadFeeds();
+      await loadItems();
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  async function starToggle(id, on) {
+    await api(`/items/${id}/star`, { method: 'POST', body: { starred: on } });
+    await loadFeeds();
+    await loadItems();
+    if (selectedId === id) openItem(id);
+  }
+
+  // ---------- manage dialog ----------
+
+  function openManage() {
+    let dlg = $('#manage');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'manage';
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener('click', manageClick);
+      dlg.addEventListener('change', manageChange);
+      dlg.addEventListener('focusout', manageBlur);
+      dlg.addEventListener('submit', manageSubmit);
+    }
+    renderManage();
+    dlg.showModal();
+  }
+
+  function folderOptions(selected) {
+    return [`<option value="">Unfiled</option>`]
+      .concat(data.folders.map((f) => `<option value="${f.id}" ${String(f.id) === String(selected) ? 'selected' : ''}>${esc(f.name)}</option>`))
+      .join('');
+  }
+
+  function renderManage() {
+    const dlg = $('#manage');
+    const groups = data.folders.map((f) => ({ id: f.id, name: f.name, feeds: f.feeds }));
+    let h = `<div class="dialog-inner">
+      <div style="display:flex;justify-content:space-between;align-items:baseline">
+        <h2>Manage feeds</h2><button type="button" data-close>Close</button></div>
+      <div class="section-label">Add a feed</div>
+      <form data-form="addFeed" class="add-form" style="grid-template-columns:1fr">
+        <div class="row"><input name="url" placeholder="https://example.com/feed.xml" required style="flex:1">
+        <select name="folderId">${folderOptions('')}</select><button>Add feed</button></div>
+      </form>
+      <div class="section-label">New folder</div>
+      <form data-form="addFolder" class="add-form"><div class="row"><input name="name" placeholder="Folder name" required style="flex:1"><button>Add folder</button></div></form>
+      <div class="section-label">Library</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" data-import>Import OPML</button>
+        <a class="button" href="/api/export">Export OPML</a>
+      </div>`;
+    for (const g of groups.concat(data.unfiled.length ? [{ id: null, name: 'Unfiled', feeds: data.unfiled }] : [])) {
+      h += `<div class="section-label" style="display:flex;gap:8px;align-items:center">
+        ${g.id == null ? `<span style="flex:1">Unfiled</span>` : `<input value="${esc(g.name)}" data-folder-name="${g.id}" style="flex:1;font-family:var(--mono);text-transform:uppercase">
+        <button type="button" data-delete-folder="${g.id}" title="Delete folder (feeds stay, moved to Unfiled)">Delete folder</button>`}
+      </div>
+      <table class="feed-table"><tbody>`;
+      if (!g.feeds.length) h += `<tr><td colspan="4" style="color:var(--muted)">No feeds in this folder.</td></tr>`;
+      for (const f of g.feeds) {
+        h += `<tr>
+          <td class="grow"><input value="${esc(f.title)}" data-feed-title="${f.id}" title="${esc(f.xmlUrl)}">
+            ${f.lastError ? `<div class="err">${esc(f.lastError)}</div>` : ''}</td>
+          <td><select data-feed-folder="${f.id}">${folderOptions(g.id)}</select></td>
+          <td><a href="${esc(f.htmlUrl || f.xmlUrl)}" target="_blank" rel="noopener">site ↗</a></td>
+          <td><button type="button" data-delete-feed="${f.id}">Remove</button></td>
+        </tr>`;
+      }
+      h += `</tbody></table>`;
+    }
+    h += `</div>`;
+    dlg.innerHTML = h;
+  }
+
+  async function manageClick(e) {
+    const dlg = $('#manage');
+    if (e.target.closest('[data-close]')) return dlg.close();
+    if (e.target.closest('[data-import]')) return $('#importFile').click();
+    const delFolder = e.target.closest('[data-delete-folder]');
+    if (delFolder) {
+      if (!confirm('Delete this folder? Its feeds will move to Unfiled.')) return;
+      await api(`/folders/${delFolder.dataset.deleteFolder}`, { method: 'DELETE' });
+      if (scope === 'folder:' + delFolder.dataset.deleteFolder) scope = 'all';
+    }
+    const delFeed = e.target.closest('[data-delete-feed]');
+    if (delFeed) {
+      if (!confirm('Stop following this feed? Its stories will be removed.')) return;
+      await api(`/feeds/${delFeed.dataset.deleteFeed}`, { method: 'DELETE' });
+      if (scope === 'feed:' + delFeed.dataset.deleteFeed) scope = 'all';
+    }
+    if (delFolder || delFeed) {
+      await loadFeeds();
+      renderManage();
+      await loadItems();
+    }
+  }
+
+  async function manageChange(e) {
+    const t = e.target;
+    if (t.matches('[data-feed-folder]')) {
+      await api(`/feeds/${t.dataset.feedFolder}`, { method: 'PATCH', body: { folderId: t.value ? Number(t.value) : null } });
+      await loadFeeds();
+      renderManage();
+    }
+  }
+
+  async function manageBlur(e) {
+    const t = e.target;
+    if (t.matches('[data-feed-title]')) {
+      const title = t.value.trim();
+      if (!title) return;
+      await api(`/feeds/${t.dataset.feedTitle}`, { method: 'PATCH', body: { title } });
+      await loadFeeds();
+    }
+    if (t.matches('[data-folder-name]')) {
+      const name = t.value.trim();
+      if (!name) return;
+      try {
+        await api(`/folders/${t.dataset.folderName}`, { method: 'PATCH', body: { name } });
+        await loadFeeds();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+  }
+
+  async function manageSubmit(e) {
+    e.preventDefault();
+    const form = e.target;
+    const kind = form.dataset.form;
+    try {
+      if (kind === 'addFeed') {
+        toast('Checking the feed…');
+        await api('/feeds', { method: 'POST', body: { url: form.url.value.trim(), folderId: form.folderId.value ? Number(form.folderId.value) : null } });
+        toast('Feed added');
+      }
+      if (kind === 'addFolder') {
+        await api('/folders', { method: 'POST', body: { name: form.name.value.trim() } });
+      }
+    } catch (err) {
+      toast(err.message);
+      return;
+    }
+    await loadFeeds();
+    renderManage();
+    await loadItems();
+  }
+
+  async function importFile(input) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const r = await api('/import', { method: 'POST', body: text, text: true });
+      toast(`Imported ${r.feeds} feeds into ${r.folders} new folders${r.skipped ? ` (${r.skipped} already followed)` : ''}. Fetching stories in the background.`);
+      await loadFeeds();
+      if ($('#manage')?.open) renderManage();
+      setTimeout(() => { loadFeeds(); loadItems(); }, 45000);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  // ---------- wiring ----------
+
+  function bind() {
+    $('#dateline').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+
+    $('#refreshBtn').addEventListener('click', refresh);
+    $('#manageBtn').addEventListener('click', openManage);
+
+    const themeLabel = () => {
+      const p = window.TWT_THEME.getPref();
+      $('#themeBtn').textContent = 'Theme: ' + (p === 'auto' ? 'Auto' : p === 'dark' ? 'Dark' : 'Light');
+    };
+    $('#themeBtn').addEventListener('click', () => {
+      const order = ['auto', 'light', 'dark'];
+      const next = order[(order.indexOf(window.TWT_THEME.getPref()) + 1) % 3];
+      window.TWT_THEME.setPref(next);
+      themeLabel();
+    });
+    themeLabel();
+
+    $('#sidebar').addEventListener('click', async (e) => {
+      const t = e.target;
+      const navBtn = t.closest('[data-scope]');
+      if (navBtn) return setScope(navBtn.dataset.scope);
+      const feedBtn = t.closest('[data-feed]');
+      if (feedBtn) return setScope('feed:' + feedBtn.dataset.feed);
+      const chev = t.closest('[data-collapse]');
+      if (chev) {
+        const key = chev.dataset.collapse;
+        collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key);
+        localStorage.setItem('twt-collapsed', JSON.stringify([...collapsed]));
+        return renderSidebar();
+      }
+      const folderName = t.closest('[data-folder]');
+      if (folderName && folderName.dataset.folder !== 'unfiled') return setScope('folder:' + folderName.dataset.folder);
+      const unmute = t.closest('[data-unmute]');
+      if (unmute) {
+        try {
+          await api(`/mutes/${unmute.dataset.unmute}`, { method: 'DELETE' });
+          toast('Filter removed. Stories it already hid stay marked read.');
+          await loadFeeds();
+          await loadItems();
+        } catch (err) {
+          toast(err.message);
+        }
+      }
+    });
+
+    $('#sidebar').addEventListener('submit', async (e) => {
+      if (e.target.id !== 'addFeed') return;
+      e.preventDefault();
+      const f = e.target;
+      try {
+        toast('Checking the feed…');
+        await api('/feeds', { method: 'POST', body: { url: f.url.value.trim(), folderId: f.folderId.value ? Number(f.folderId.value) : null } });
+        toast('Feed added');
+        await loadFeeds();
+        await loadItems();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+
+    $('#list').addEventListener('click', (e) => {
+      const star = e.target.closest('[data-star]');
+      if (star) {
+        e.stopPropagation();
+        const it = items.find((i) => i.id === Number(star.dataset.star));
+        return starToggle(Number(star.dataset.star), !(it && it.starred));
+      }
+      if (e.target.closest('#markAll')) {
+        return api('/read-all', { method: 'POST', body: { scope } })
+          .then((r) => { toast(`Marked ${r.marked} stories read`); return loadFeeds(); })
+          .then(loadItems)
+          .catch((err) => toast(err.message));
+      }
+      const story = e.target.closest('[data-item]');
+      if (story) openItem(Number(story.dataset.item));
+    });
+    $('#list').addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.story')) {
+        e.preventDefault();
+        openItem(Number(e.target.dataset.item));
+      }
+    });
+
+    $('#reader').addEventListener('click', (e) => {
+      const t = e.target;
+      const related = t.closest('a[data-item]');
+      if (related) {
+        e.preventDefault();
+        return openItem(Number(related.dataset.item));
+      }
+      if (t.closest('#shareBtn')) return share();
+      if (t.closest('#muteToggle')) {
+        const box = $('#muteBox');
+        box.classList.toggle('open');
+        box.phrase.focus();
+        return;
+      }
+      if (t.closest('#starBtn')) {
+        return starToggle(Number($('#reader').dataset.item), $('#reader').dataset.starred !== '1');
+      }
+      if (t.closest('#readBtn')) {
+        const id = Number($('#reader').dataset.item);
+        const nowRead = $('#reader').dataset.read !== '1';
+        return api(`/items/${id}/read`, { method: 'POST', body: { read: nowRead } })
+          .then(() => { $('#reader').dataset.read = nowRead ? '1' : '0'; return loadFeeds(); })
+          .then(loadItems)
+          .catch((err) => toast(err.message));
+      }
+    });
+    $('#reader').addEventListener('submit', (e) => {
+      if (e.target.id !== 'muteBox') return;
+      e.preventDefault();
+      createMute(e.target);
+    });
+
+    $('#importFile').addEventListener('change', (e) => importFile(e.target));
+
+    // Keyboard: j and k move through stories when no field has focus.
+    document.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, select, textarea, dialog')) return;
+      if (e.key !== 'j' && e.key !== 'k') return;
+      if (!items.length) return;
+      const idx = items.findIndex((i) => i.id === selectedId);
+      const next = Math.min(items.length - 1, Math.max(0, e.key === 'j' ? idx + 1 : idx - 1));
+      const target = items[next];
+      if (!target) return;
+      openItem(target.id);
+      document.querySelector(`.story[data-item="${target.id}"]`)?.scrollIntoView({ block: 'nearest' });
+    });
+
+    setInterval(() => { loadFeeds().then(loadItems).catch(() => {}); }, 5 * 60 * 1000);
+  }
+
+  async function init() {
+    bind();
+    try {
+      await loadFeeds();
+      await loadItems();
+      if (!data.folders.length && !data.unfiled.length) {
+        $('#reader').innerHTML = `<div class="reader-inner"><h1>Welcome.</h1>
+          <p>You have no feeds yet. Open <strong>Manage feeds</strong> and choose <strong>Import OPML</strong> to bring in your Feedly export.</p></div>`;
+      } else {
+        $('#reader').innerHTML = `<div class="placeholder">Choose a story to read.</div>`;
+      }
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
+  init();
+})();

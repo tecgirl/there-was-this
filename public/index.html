@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>There Was This</title>
+  <script src="theme.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chivo:ital,wght@0,400;0,700;0,900;1,400&family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23161411'/%3E%3Ctext x='16' y='24' font-family='Georgia,serif' font-weight='900' font-size='22' text-anchor='middle' fill='%23f2eee3'%3ET%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="masthead">
+    <div class="dateline">
+      <span id="dateline"></span>
+      <span id="status" class="status"></span>
+    </div>
+    <h1 class="title">There Was This</h1>
+    <nav class="tools">
+      <button id="refreshBtn" type="button">Refresh</button>
+      <button id="manageBtn" type="button">Manage feeds</button>
+      <button id="themeBtn" type="button">Theme: Auto</button>
+    </nav>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="Feeds and folders"></aside>
+    <section class="list" id="list" aria-label="Stories"></section>
+    <article class="reader" id="reader" aria-live="polite"></article>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+  <input type="file" id="importFile" accept=".opml,.xml,text/xml" hidden>
+  <script src="app.js" defer></script>
+</body>
+</html>

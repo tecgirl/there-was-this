@@ -1,0 +1,97 @@
+// Light or dark is decided on this device. In Auto mode it follows local sunrise and sunset at the
+// device's location; without a location it uses 7am to 7pm. Loaded synchronously in <head> so the
+// right theme is set before the page paints.
+(function () {
+  var PREF_KEY = 'twt-theme';
+  var LOC_KEY = 'twt-location';
+  var DAY_MS = 864e5;
+
+  function getPref() {
+    return localStorage.getItem(PREF_KEY) || 'auto';
+  }
+
+  function getLoc() {
+    try {
+      return JSON.parse(localStorage.getItem(LOC_KEY));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // NOAA's sunrise and sunset approximation. Returns UTC Dates, or a polar flag.
+  function sunTimes(date, lat, lng) {
+    var rad = Math.PI / 180;
+    var y = date.getUTCFullYear();
+    var m = date.getUTCMonth();
+    var d = date.getUTCDate();
+    var base = Date.UTC(y, m, d);
+    var doy = Math.floor((base - Date.UTC(y, 0, 0)) / DAY_MS);
+    var g = (2 * Math.PI / 365) * (doy - 1);
+    var eqtime = 229.18 * (0.000075 + 0.001868 * Math.cos(g) - 0.032077 * Math.sin(g) - 0.014615 * Math.cos(2 * g) - 0.040849 * Math.sin(2 * g));
+    var decl = 0.006918 - 0.399912 * Math.cos(g) + 0.070257 * Math.sin(g) - 0.006758 * Math.cos(2 * g) + 0.000907 * Math.sin(2 * g) - 0.002697 * Math.cos(3 * g) + 0.00148 * Math.sin(3 * g);
+    var latR = lat * rad;
+    var cosHa = Math.cos(90.833 * rad) / (Math.cos(latR) * Math.cos(decl)) - Math.tan(latR) * Math.tan(decl);
+    if (cosHa > 1) return { polarNight: true };
+    if (cosHa < -1) return { polarDay: true };
+    var ha = Math.acos(cosHa) / rad;
+    return {
+      rise: new Date(base + (720 - 4 * (lng + ha) - eqtime) * 6e4),
+      set: new Date(base + (720 - 4 * (lng - ha) - eqtime) * 6e4),
+    };
+  }
+
+  function isDark(now) {
+    var pref = getPref();
+    if (pref !== 'auto') return pref === 'dark';
+    var loc = getLoc();
+    if (!loc) return now.getHours() < 7 || now.getHours() >= 19;
+    // Sunrise and sunset can fall on a neighbouring UTC day for locations far from Greenwich, so
+    // check the days either side. The most recent sunrise or sunset before now decides the theme.
+    var events = [];
+    for (var k = -1; k <= 1; k++) {
+      var t = sunTimes(new Date(now.getTime() + k * DAY_MS), loc.lat, loc.lng);
+      if (t.polarDay) return false;
+      if (t.polarNight) return true;
+      events.push({ at: t.rise, dark: false }, { at: t.set, dark: true });
+    }
+    events.sort(function (a, b) { return a.at - b.at; });
+    var state = !events[0].dark; // before the first event, the opposite of that event
+    for (var i = 0; i < events.length; i++) {
+      if (events[i].at <= now) state = events[i].dark;
+    }
+    return state;
+  }
+
+  function apply() {
+    document.documentElement.dataset.theme = isDark(new Date()) ? 'dark' : 'light';
+    document.documentElement.dataset.pref = getPref();
+  }
+
+  // Ask once a day for the device location. Coordinates are rounded and kept only in this browser.
+  function locate() {
+    var loc = getLoc();
+    if (!navigator.geolocation || (loc && Date.now() - loc.at < DAY_MS)) return;
+    navigator.geolocation.getCurrentPosition(
+      function (p) {
+        localStorage.setItem(LOC_KEY, JSON.stringify({
+          lat: Math.round(p.coords.latitude * 100) / 100,
+          lng: Math.round(p.coords.longitude * 100) / 100,
+          at: Date.now(),
+        }));
+        apply();
+      },
+      function () { /* permission refused: the 7am to 7pm fallback stays in place */ },
+      { maximumAge: DAY_MS, timeout: 10000 }
+    );
+  }
+
+  function setPref(value) {
+    localStorage.setItem(PREF_KEY, value);
+    apply();
+  }
+
+  apply();
+  locate();
+  setInterval(apply, 10 * 60 * 1000);
+  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply };
+})();

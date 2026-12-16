@@ -1,0 +1,21 @@
+{
+  "name": "therewasthis",
+  "version": "1.0.0",
+  "description": "A self-hosted RSS reader with a newspaper look, mute filters, reader view and related stories.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node start.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@mozilla/readability": "^0.5.0",
+    "dompurify": "^3.2.0",
+    "express": "^5.1.0",
+    "fast-xml-parser": "^4.5.0",
+    "jsdom": "^25.0.0"
+  }
+}
