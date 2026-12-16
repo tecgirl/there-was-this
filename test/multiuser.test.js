@@ -2,6 +2,7 @@
 process.env.ALLOW_PRIVATE_FETCH = '1'; // the test feeds live on 127.0.0.1
 process.env.MAX_FEEDS_PER_USER = '1000';
 process.env.ADMIN_USERS = 'boss';
+process.env.SIGNUP_LIMIT_PER_HOUR = '1000'; // the tests create many accounts from one address
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -271,4 +272,32 @@ test('static files are revalidated, never served from a stale cache', async () =
     assert.equal(r.status, 200, f);
     assert.equal(r.headers.get('cache-control'), 'no-cache', f);
   }
+});
+
+test('admin can open, close or set an invitation code for sign-ups', async () => {
+  const boss = client();
+  await boss.call('POST', '/auth/login', { username: 'boss', password: 'bosspassword' });
+  const anon = () => client();
+  const cfg = async () => (await anon().call('GET', '/auth/config')).body.signup;
+  const join = (name, code) => anon().call('POST', '/auth/signup', { username: name, password: 'password-' + name, code });
+
+  assert.equal(await cfg(), 'open');
+  assert.equal((await client().call('PUT', '/admin/signup', { mode: 'closed' })).status, 401);
+  assert.equal((await ann.call('PUT', '/admin/signup', { mode: 'closed' })).status, 404, 'ordinary users cannot change it');
+
+  assert.equal((await boss.call('PUT', '/admin/signup', { mode: 'closed' })).status, 200);
+  assert.equal(await cfg(), 'closed');
+  assert.equal((await join('late1')).status, 403);
+
+  assert.equal((await boss.call('PUT', '/admin/signup', { mode: 'code', code: 'abc' })).status, 400, 'code too short');
+  assert.equal((await boss.call('PUT', '/admin/signup', { mode: 'code', code: 'open-sesame' })).status, 200);
+  assert.equal(await cfg(), 'code');
+  assert.equal((await join('late2', 'wrong')).status, 403);
+  assert.equal((await join('late3', 'open-sesame')).status, 201);
+  assert.equal((await boss.call('GET', '/admin/users')).body.signupCode, 'open-sesame');
+
+  assert.equal((await boss.call('PUT', '/admin/signup', { mode: 'open' })).status, 200);
+  assert.equal(await cfg(), 'open');
+  assert.equal((await join('late4')).status, 201);
+  assert.equal((await boss.call('PUT', '/admin/signup', { mode: 'nonsense' })).status, 400);
 });

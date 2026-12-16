@@ -205,6 +205,18 @@
       dlg = document.createElement('dialog');
       dlg.id = 'adminDlg';
       document.body.appendChild(dlg);
+      dlg.addEventListener('change', (e) => {
+        if (e.target.name === 'mode') dlg.querySelector('#codeField').hidden = e.target.value !== 'code';
+      });
+      dlg.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          await api('/admin/signup', { method: 'PUT', body: { mode: f.mode.value, code: f.code.value } });
+          toast('Sign-up setting saved');
+          await renderAdmin();
+        } catch (err) { toast(err.message); }
+      });
       dlg.addEventListener('click', async (e) => {
         if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close();
         const reset = e.target.closest('[data-reset]');
@@ -236,7 +248,16 @@
       <td>${u.you || u.admin ? '' : `<button type="button" data-reset="${u.id}" data-name="${esc(u.username)}">New password</button> <button type="button" class="danger" data-del="${u.id}" data-name="${esc(u.username)}">Delete</button>`}</td></tr>`).join('');
     dlg.innerHTML = `<div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Admin</h2><button type="button" data-close>Close</button></div>
-      <p>${r.total} of ${r.max} accounts. Sign-up is <strong>${esc(r.signup)}</strong>. You can manage accounts here but you cannot see anyone's feeds or reading.</p>
+      <p>${r.total} of ${r.max} accounts. You can manage accounts here but you cannot see anyone's feeds or reading.</p>
+      <div class="section-label">Who can sign up</div>
+      <form class="account-form" id="signupForm">
+        <label class="check"><input type="radio" name="mode" value="open" ${r.signup === 'open' ? 'checked' : ''}> Open: anyone can create an account</label>
+        <label class="check"><input type="radio" name="mode" value="code" ${r.signup === 'code' ? 'checked' : ''}> Invitation code: only people with the code</label>
+        <label id="codeField" ${r.signup === 'code' ? '' : 'hidden'}>Invitation code<input name="code" value="${esc(r.signupCode)}" autocomplete="off" maxlength="100"></label>
+        <label class="check"><input type="radio" name="mode" value="closed" ${r.signup === 'closed' ? 'checked' : ''}> Closed: no new accounts</label>
+        <button type="submit">Save</button>
+        ${r.fromHost ? '<p class="hint">Currently set by the host. Saving here takes over.</p>' : ''}
+      </form>
       <p id="adminNote" class="admin-note"></p>
       <table class="admin-table"><thead><tr><th>Username</th><th>Joined</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>
     </div>`;

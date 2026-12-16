@@ -82,7 +82,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.set
   const num = (v) => Number(v);
   const loginLimit = makeLimiter(10, 15 * 60_000);
   const loginIpLimit = makeLimiter(40, 15 * 60_000);
-  const signupLimit = makeLimiter(8, 60 * 60_000);
+  const signupLimit = makeLimiter(Number(process.env.SIGNUP_LIMIT_PER_HOUR || 8), 60 * 60_000);
   const refreshLimit = makeLimiter(1, 60_000);
 
   // Browsers can't send this header from another site without our permission, which blocks
@@ -105,7 +105,15 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.set
 
   // ----- Accounts -----
 
-  const signupMode = () => (SIGNUPS_CLOSED ? 'closed' : SIGNUP_CODE ? 'code' : 'open');
+  // Who may create an account. A choice saved from the Admin screen wins; otherwise the
+  // SIGNUPS_CLOSED / SIGNUP_CODE settings from the host apply.
+  const setting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
+  const signupCode = () => (setting('signup_mode') ? setting('signup_code') || '' : SIGNUP_CODE);
+  const signupMode = () => {
+    const saved = setting('signup_mode');
+    if (saved) return saved === 'code' && !signupCode() ? 'closed' : saved;
+    return SIGNUPS_CLOSED ? 'closed' : SIGNUP_CODE ? 'code' : 'open';
+  };
 
   api.get('/auth/config', (req, res) => res.json({ signup: signupMode() }));
 
@@ -124,7 +132,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.set
       if (!signupLimit.take(req.ip)) return res.status(429).json({ error: 'Too many sign-ups from this connection. Try again later.' });
       const username = String(req.body?.username || '').trim();
       const password = String(req.body?.password || '');
-      if (SIGNUP_CODE && !safeEqual(req.body?.code || '', SIGNUP_CODE)) return res.status(403).json({ error: 'That invitation code is not right' });
+      if (signupMode() === 'code' && !safeEqual(req.body?.code || '', signupCode())) return res.status(403).json({ error: 'That invitation code is not right' });
       if (!validUsername(username)) return res.status(400).json({ error: 'Choose a username of 3 to 32 letters, numbers, dots, dashes or underscores' });
       if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Use a password of at least 8 characters' });
       if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n >= MAX_USERS) return res.status(403).json({ error: 'This reader is full' });
@@ -213,7 +221,19 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.set
       )
       .all(Date.now())
       .map((u) => ({ id: u.id, username: u.username, created: u.created, signedIn: u.sessions > 0, admin: isAdminName(u.username), you: u.id === req.user.id }));
-    res.json({ users, total: users.length, max: MAX_USERS, signup: signupMode() });
+    res.json({ users, total: users.length, max: MAX_USERS, signup: signupMode(), signupCode: signupMode() === 'code' ? signupCode() : '', fromHost: !setting('signup_mode') });
+  });
+
+  // Open, invite-only or closed, without touching the host's settings.
+  api.put('/admin/signup', requireAdmin, (req, res) => {
+    const mode = String(req.body?.mode || '');
+    const code = String(req.body?.code || '').trim().slice(0, 100);
+    if (!['open', 'code', 'closed'].includes(mode)) return res.status(400).json({ error: 'Choose open, invitation code or closed' });
+    if (mode === 'code' && code.length < 4) return res.status(400).json({ error: 'Use an invitation code of at least 4 characters' });
+    const put = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value');
+    put.run('signup_mode', mode);
+    put.run('signup_code', mode === 'code' ? code : '');
+    res.json({ signup: signupMode() });
   });
 
   // Sets a new random password and returns it once, to pass on to the person. Signs them out everywhere.
