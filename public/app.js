@@ -9,10 +9,114 @@
   let readerToken = 0;
   const collapsed = new Set(JSON.parse(localStorage.getItem('twt-collapsed') || '[]'));
 
+  // ---------- accounts ----------
+
+  let authMode = 'login';
+  let signupMode = 'open';
+
+  function renderAuth() {
+    const signup = authMode === 'signup';
+    $('#authSubmit').textContent = signup ? 'Create account' : 'Sign in';
+    $('#authSwitch').textContent = signup ? 'I already have an account' : 'Create an account';
+    $('#authSwitch').hidden = !signup && signupMode === 'closed';
+    $('#codeRow').hidden = !(signup && signupMode === 'code');
+    $('#authForm').password.autocomplete = signup ? 'new-password' : 'current-password';
+    $('#authError').textContent = '';
+  }
+
+  async function showAuth() {
+    try { signupMode = (await api('/auth/config')).signup; } catch { /* keep default */ }
+    $('#auth').hidden = false;
+    document.body.classList.add('locked');
+    renderAuth();
+    $('#authForm').username.focus();
+  }
+
+  function hideAuth() {
+    $('#auth').hidden = true;
+    document.body.classList.remove('locked');
+    $('#authForm').password.value = '';
+  }
+
+  function bindAuth() {
+    $('#authSwitch').addEventListener('click', () => {
+      authMode = authMode === 'login' ? 'signup' : 'login';
+      renderAuth();
+    });
+    $('#authForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const btn = $('#authSubmit');
+      btn.disabled = true;
+      $('#authError').textContent = '';
+      try {
+        await api(authMode === 'signup' ? '/auth/signup' : '/auth/login', {
+          method: 'POST',
+          body: { username: f.username.value.trim(), password: f.password.value, code: f.code.value.trim() },
+        });
+        hideAuth();
+        await start();
+      } catch (err) {
+        $('#authError').textContent = err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('#accountBtn').addEventListener('click', openAccount);
+  }
+
+  function openAccount() {
+    let dlg = $('#accountDlg');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'accountDlg';
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', async (e) => {
+        if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close();
+        if (e.target.closest('#signOut')) {
+          await api('/auth/logout', { method: 'POST' }).catch(() => {});
+          location.reload();
+        }
+        if (e.target.closest('#deleteAccount')) {
+          const pw = prompt('This permanently deletes your account, feeds, folders, stars and mute filters. Type your password to confirm.');
+          if (!pw) return;
+          try {
+            await api('/account', { method: 'DELETE', body: { password: pw } });
+            location.reload();
+          } catch (err) { toast(err.message); }
+        }
+      });
+      dlg.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        try {
+          await api('/account/password', { method: 'POST', body: { current: f.current.value, next: f.next.value } });
+          f.reset();
+          toast('Password changed. Other devices have been signed out.');
+        } catch (err) { toast(err.message); }
+      });
+    }
+    dlg.innerHTML = `<div class="dialog-inner">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Account</h2><button type="button" data-close>Close</button></div>
+        <p>Signed in as <strong>${esc(data?.user?.username || '')}</strong>.</p>
+        <p><button type="button" id="signOut">Sign out</button></p>
+        <div class="section-label">Change password</div>
+        <form class="account-form">
+          <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
+          <label>New password (8+ characters)<input name="next" type="password" autocomplete="new-password" minlength="8" required></label>
+          <button type="submit">Change password</button>
+        </form>
+        <div class="section-label">Delete account</div>
+        <p>Removes everything that belongs to you. There is no undo. Export your feeds first from Manage feeds.</p>
+        <p><button type="button" id="deleteAccount" class="danger">Delete my account</button></p>
+      </div>`;
+    dlg.showModal();
+  }
+
   // ---------- helpers ----------
 
   async function api(path, { method = 'GET', body, text = false } = {}) {
-    const opts = { method, headers: {} };
+    const opts = { method, headers: { 'x-requested-with': 'twt' } };
     if (body !== undefined) {
       if (text) {
         opts.headers['content-type'] = 'text/x-opml';
@@ -23,6 +127,10 @@
       }
     }
     const res = await fetch('/api' + path, opts);
+    if (res.status === 401 && !path.startsWith('/auth/')) {
+      showAuth();
+      throw new Error('Please sign in');
+    }
     if (!res.ok) {
       let msg = res.statusText;
       try { msg = (await res.json()).error || msg; } catch { /* not JSON */ }
@@ -730,20 +838,31 @@
     setInterval(() => { loadFeeds().then(loadItems).catch(() => {}); }, 5 * 60 * 1000);
   }
 
-  async function init() {
-    bind();
+  async function start() {
+    $('#accountBtn').hidden = false;
     try {
       await loadFeeds();
       await loadItems();
       if (!data.folders.length && !data.unfiled.length) {
-        $('#reader').innerHTML = `<div class="reader-inner"><h1>Welcome.</h1>
-          <p>You have no feeds yet. Open <strong>Manage feeds</strong> and choose <strong>Import OPML</strong> to bring in your Feedly export.</p></div>`;
+        $('#reader').innerHTML = `<div class="reader-inner"><h1>Welcome, ${esc(data.user.username)}.</h1>
+          <p>Your library is empty and private to you. Open <strong>Manage feeds</strong> to add a feed, or choose <strong>Import OPML</strong> to bring in an export from Feedly or another reader.</p></div>`;
       } else {
         $('#reader').innerHTML = `<div class="placeholder">Choose a story to read.</div>`;
       }
     } catch (e) {
-      toast(e.message);
+      if (e.message !== 'Please sign in') toast(e.message);
     }
+  }
+
+  async function init() {
+    bind();
+    bindAuth();
+    try {
+      await api('/auth/me');
+    } catch {
+      return showAuth();
+    }
+    await start();
   }
 
   init();

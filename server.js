@@ -2,65 +2,226 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDb } from './lib/db.js';
 import { fetchFeed, refreshFeed, refreshAll } from './lib/feeds.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { excerpt, findRelated, isMuted, loadMutes, markMutedRead, readerView } from './lib/items.js';
+import {
+  COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
+  hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
+} from './lib/auth.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number(process.env.PORT || 8080);
-const DATA_DIR = process.env.DATA_DIR || path.join(here, 'data');
 const REFRESH_MINUTES = Number(process.env.REFRESH_MINUTES || 30);
 const RETENTION_DAYS = Number(process.env.RETENTION_DAYS || 120);
-const PASSWORD = process.env.READER_PASSWORD || '';
+const SIGNUP_CODE = process.env.SIGNUP_CODE || '';
+const SIGNUPS_CLOSED = process.env.SIGNUPS_CLOSED === '1';
+const MAX_USERS = Number(process.env.MAX_USERS || 200);
+const MAX_FEEDS = Number(process.env.MAX_FEEDS_PER_USER || 1000);
+const MAX_MUTES = 200;
+const CRON_TOKEN = process.env.CRON_TOKEN || '';
+const TRUST_PROXY = process.env.TRUST_PROXY ?? '1';
+
+const DUMMY_HASH = await hashPassword('not-a-real-password'); // keeps unknown-user logins as slow as real ones
+const safeEqual = (a, b) => {
+  const x = Buffer.from(String(a));
+  const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
 
 export function createApp(db) {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
-  app.use(express.text({ type: ['text/xml', 'application/xml', 'text/x-opml', 'text/plain'], limit: '5mb' }));
+  app.disable('x-powered-by');
+  app.set('trust proxy', TRUST_PROXY === 'true' ? true : TRUST_PROXY === 'false' ? false : Number(TRUST_PROXY));
 
-  // Lets a cron job trigger a refresh without the password: GET /cron/refresh?token=...
-  const CRON_TOKEN = process.env.CRON_TOKEN || '';
+  app.use((req, res, next) => {
+    res.set({
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'X-Frame-Options': 'DENY',
+      'Content-Security-Policy': [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+        "font-src https://fonts.gstatic.com",
+        "img-src * data:",
+        "media-src *",
+        "object-src 'none'",
+        "base-uri 'none'",
+        "frame-ancestors 'none'",
+        "form-action 'self'",
+      ].join('; '),
+    });
+    next();
+  });
+
+  // Lets a cron job refresh everyone's feeds: GET /cron/refresh?token=...
   app.get('/cron/refresh', (req, res) => {
-    const a = Buffer.from(String(req.query.token || ''));
-    const b = Buffer.from(CRON_TOKEN);
-    if (!CRON_TOKEN || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return res.status(404).end();
+    if (!CRON_TOKEN || !safeEqual(req.query.token || '', CRON_TOKEN)) return res.status(404).end();
     app.locals.refresh().catch((e) => console.error('Cron refresh failed', e));
     res.json({ started: true });
   });
 
-  // Optional HTTP basic auth. Set READER_PASSWORD before exposing the app beyond your own machine.
-  if (PASSWORD) {
-    const want = Buffer.from(PASSWORD);
-    app.use((req, res, next) => {
-      const [scheme, token] = (req.headers.authorization || '').split(' ');
-      if (scheme === 'Basic' && token) {
-        const given = Buffer.from(token, 'base64').toString().split(':').slice(1).join(':');
-        const g = Buffer.from(given);
-        if (g.length === want.length && crypto.timingSafeEqual(g, want)) return next();
-      }
-      res.set('WWW-Authenticate', 'Basic realm="There Was This"').status(401).end();
-    });
-  }
-
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.text({ type: ['text/xml', 'application/xml', 'text/x-opml', 'text/plain'], limit: '3mb' }));
   app.use(express.static(path.join(here, 'public')));
 
-  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
-  const id = (v) => Number(v);
+  // Refresh runs queue one after another, so each reads the feed list as it is when it starts.
+  let queue = Promise.resolve();
+  const runRefresh = (opts) => {
+    const run = queue.then(() => refreshAll(db, RETENTION_DAYS, opts));
+    queue = run.catch(() => {});
+    return run;
+  };
+  app.locals.refresh = () => runRefresh();
 
-  // Scope strings: all | unread | starred | feed:<id> | folder:<id>
+  const api = express.Router();
+  const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const num = (v) => Number(v);
+  const loginLimit = makeLimiter(10, 15 * 60_000);
+  const loginIpLimit = makeLimiter(40, 15 * 60_000);
+  const signupLimit = makeLimiter(8, 60 * 60_000);
+  const refreshLimit = makeLimiter(1, 60_000);
+
+  // Browsers can't send this header from another site without our permission, which blocks
+  // cross-site form posts and requests made on a signed-in person's behalf.
+  api.use((req, res, next) => {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('x-requested-with') !== 'twt') {
+      return res.status(403).json({ error: 'Request not allowed' });
+    }
+    next();
+  });
+
+  const setSessionCookie = (req, res, session) =>
+    res.cookie(COOKIE, session.token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: req.secure,
+      maxAge: SESSION_DAYS * 864e5,
+      path: '/',
+    });
+
+  // ----- Accounts -----
+
+  const signupMode = () => (SIGNUPS_CLOSED ? 'closed' : SIGNUP_CODE ? 'code' : 'open');
+
+  api.get('/auth/config', (req, res) => res.json({ signup: signupMode() }));
+
+  api.get('/auth/me', (req, res) => {
+    const user = userForToken(db, parseCookies(req.headers.cookie)[COOKIE]);
+    if (!user) return res.status(401).json({ error: 'Not signed in' });
+    res.json({ user });
+  });
+
+  const validUsername = (u) => /^[A-Za-z0-9_.-]{3,32}$/.test(u);
+
+  api.post(
+    '/auth/signup',
+    wrap(async (req, res) => {
+      if (signupMode() === 'closed') return res.status(403).json({ error: 'New accounts are not being accepted right now' });
+      if (!signupLimit.take(req.ip)) return res.status(429).json({ error: 'Too many sign-ups from this connection. Try again later.' });
+      const username = String(req.body?.username || '').trim();
+      const password = String(req.body?.password || '');
+      if (SIGNUP_CODE && !safeEqual(req.body?.code || '', SIGNUP_CODE)) return res.status(403).json({ error: 'That invitation code is not right' });
+      if (!validUsername(username)) return res.status(400).json({ error: 'Choose a username of 3 to 32 letters, numbers, dots, dashes or underscores' });
+      if (password.length < 8 || password.length > 200) return res.status(400).json({ error: 'Use a password of at least 8 characters' });
+      if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n >= MAX_USERS) return res.status(403).json({ error: 'This reader is full' });
+      if (db.prepare('SELECT id FROM users WHERE username = ?').get(username)) return res.status(409).json({ error: 'That username is taken' });
+      const r = db.prepare('INSERT INTO users (username, pass_hash, created) VALUES (?, ?, ?)').run(username, await hashPassword(password), Date.now());
+      setSessionCookie(req, res, createSession(db, Number(r.lastInsertRowid)));
+      res.status(201).json({ user: { id: Number(r.lastInsertRowid), username } });
+    })
+  );
+
+  api.post(
+    '/auth/login',
+    wrap(async (req, res) => {
+      const username = String(req.body?.username || '').trim().toLowerCase();
+      const password = String(req.body?.password || '');
+      if (!loginIpLimit.take(req.ip) || !loginLimit.take(`${req.ip}|${username}`)) {
+        return res.status(429).json({ error: 'Too many attempts. Wait a few minutes and try again.' });
+      }
+      const user = db.prepare('SELECT id, username, pass_hash FROM users WHERE username = ?').get(username);
+      const ok = await verifyPassword(password.slice(0, 200), user ? user.pass_hash : DUMMY_HASH);
+      if (!user || !ok) return res.status(401).json({ error: 'Wrong username or password' });
+      loginLimit.reset(`${req.ip}|${username}`);
+      setSessionCookie(req, res, createSession(db, user.id));
+      res.json({ user: { id: user.id, username: user.username } });
+    })
+  );
+
+  api.post('/auth/logout', (req, res) => {
+    const token = parseCookies(req.headers.cookie)[COOKIE];
+    if (token) destroySession(db, token);
+    res.clearCookie(COOKIE, { path: '/' });
+    res.status(204).end();
+  });
+
+  // Everything below needs a signed-in person.
+  api.use((req, res, next) => {
+    const user = userForToken(db, parseCookies(req.headers.cookie)[COOKIE]);
+    if (!user) return res.status(401).json({ error: 'Not signed in' });
+    req.user = user;
+    next();
+  });
+
+  api.post(
+    '/account/password',
+    wrap(async (req, res) => {
+      const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(req.user.id);
+      const next = String(req.body?.next || '');
+      if (!(await verifyPassword(String(req.body?.current || '').slice(0, 200), row.pass_hash))) return res.status(403).json({ error: 'Your current password is not right' });
+      if (next.length < 8 || next.length > 200) return res.status(400).json({ error: 'Use a new password of at least 8 characters' });
+      db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(await hashPassword(next), req.user.id);
+      destroyOtherSessions(db, req.user.id, parseCookies(req.headers.cookie)[COOKIE]); // sign out other devices
+      res.status(204).end();
+    })
+  );
+
+  // Removes the account and everything personal. Feeds nobody follows any more are dropped too.
+  api.delete(
+    '/account',
+    wrap(async (req, res) => {
+      const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(req.user.id);
+      if (!(await verifyPassword(String(req.body?.password || '').slice(0, 200), row.pass_hash))) return res.status(403).json({ error: 'Your password is not right' });
+      db.prepare('DELETE FROM users WHERE id = ?').run(req.user.id);
+      dropOrphanFeeds();
+      res.clearCookie(COOKIE, { path: '/' });
+      res.status(204).end();
+    })
+  );
+
+  // A feed nobody follows goes away, unless someone still has one of its stories starred.
+  function dropOrphanFeeds() {
+    db.exec(`DELETE FROM feeds
+      WHERE id NOT IN (SELECT feed_id FROM subscriptions)
+        AND id NOT IN (SELECT i.feed_id FROM items i JOIN item_state s ON s.item_id = i.id WHERE s.starred = 1)`);
+  }
+
+  // ----- Helpers scoped to the signed-in person -----
+
+  const ownsFolder = (uid, fid) => !!db.prepare('SELECT 1 FROM folders WHERE id = ? AND user_id = ?').get(fid, uid);
+  const ownsSub = (uid, sid) => db.prepare('SELECT * FROM subscriptions WHERE id = ? AND user_id = ?').get(sid, uid);
+
+  // Scope strings: all | unread | starred | feed:<subscriptionId> | folder:<folderId>
+  // Rows are `items i` + `sub` (their subscription, may be null for starred strays) + `s` (their state).
   function scopeSql(scope = 'all') {
     const [type, rawId] = String(scope).split(':');
-    if (type === 'unread') return { sql: 'i.is_read = 0', params: [] };
-    if (type === 'starred') return { sql: 'i.starred = 1', params: [] };
-    if (type === 'feed') return { sql: 'i.feed_id = ?', params: [id(rawId)] };
-    if (type === 'folder') return { sql: 'i.feed_id IN (SELECT id FROM feeds WHERE folder_id = ?)', params: [id(rawId)] };
-    return { sql: '1 = 1', params: [] };
+    if (type === 'starred') return { sql: 's.starred = 1', params: [] };
+    const follow = 'sub.id IS NOT NULL';
+    if (type === 'unread') return { sql: `${follow} AND COALESCE(s.is_read, 0) = 0`, params: [] };
+    if (type === 'feed') return { sql: 'sub.id = ?', params: [num(rawId)] };
+    if (type === 'folder') return { sql: 'sub.folder_id = ?', params: [num(rawId)] };
+    return { sql: follow, params: [] };
   }
+
+  const FROM_ITEMS = `FROM items i
+    JOIN feeds f ON f.id = i.feed_id
+    LEFT JOIN subscriptions sub ON sub.feed_id = i.feed_id AND sub.user_id = :u
+    LEFT JOIN item_state s ON s.item_id = i.id AND s.user_id = :u`;
 
   const itemOut = (r) => ({
     id: r.id,
-    feedId: r.feed_id,
+    feedId: r.sub_id,
     feedTitle: r.feed_title,
     title: r.title,
     author: r.author || '',
@@ -71,17 +232,29 @@ export function createApp(db) {
     starred: !!r.starred,
   });
 
+  const SELECT_ITEM = `SELECT i.id, i.feed_id, sub.id AS sub_id, COALESCE(sub.title, f.title) AS feed_title,
+    i.title, i.author, i.url, i.summary, i.published, COALESCE(s.is_read, 0) AS is_read, COALESCE(s.starred, 0) AS starred`;
+
+  // The story, only if this person follows its feed or has starred it.
+  const visibleItem = (uid, itemId) =>
+    db
+      .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE i.id = :i AND (sub.id IS NOT NULL OR s.starred = 1)`)
+      .get({ u: uid, i: itemId });
+
   // ----- Feeds, folders and totals -----
 
-  app.get('/api/feeds', (req, res) => {
-    const folders = db.prepare('SELECT id, name FROM folders ORDER BY position, name COLLATE NOCASE').all();
+  api.get('/feeds', (req, res) => {
+    const uid = req.user.id;
+    const folders = db.prepare('SELECT id, name FROM folders WHERE user_id = ? ORDER BY position, name').all(uid);
     const feeds = db
       .prepare(
-        `SELECT f.id, f.folder_id, f.title, f.xml_url, f.html_url, f.last_fetched, f.last_error,
-                (SELECT COUNT(*) FROM items i WHERE i.feed_id = f.id AND i.is_read = 0) AS unread
-         FROM feeds f ORDER BY f.position, f.id`
+        `SELECT sub.id, sub.folder_id, sub.title, f.xml_url, f.html_url, f.last_fetched, f.last_error,
+           (SELECT COUNT(*) FROM items i LEFT JOIN item_state s ON s.item_id = i.id AND s.user_id = sub.user_id
+            WHERE i.feed_id = sub.feed_id AND COALESCE(s.is_read, 0) = 0) AS unread
+         FROM subscriptions sub JOIN feeds f ON f.id = sub.feed_id
+         WHERE sub.user_id = ? ORDER BY sub.position, sub.id`
       )
-      .all()
+      .all(uid)
       .map((f) => ({
         id: f.id,
         folderId: f.folder_id,
@@ -92,12 +265,19 @@ export function createApp(db) {
         lastError: f.last_error,
         unread: f.unread,
       }));
-    const totals = {
-      unread: db.prepare('SELECT COUNT(*) AS n FROM items WHERE is_read = 0').get().n,
-      starred: db.prepare('SELECT COUNT(*) AS n FROM items WHERE starred = 1').get().n,
-    };
+
+    // Refresh quietly in the background when everyone's feeds have gone stale.
+    if (Date.now() - lastAutoRefresh > REFRESH_MINUTES * 60_000) {
+      lastAutoRefresh = Date.now();
+      runRefresh().catch((e) => console.error('Refresh failed', e));
+    }
+
     res.json({
-      totals,
+      user: { username: req.user.username },
+      totals: {
+        unread: feeds.reduce((n, f) => n + f.unread, 0),
+        starred: db.prepare('SELECT COUNT(*) AS n FROM item_state WHERE user_id = ? AND starred = 1').get(uid).n,
+      },
       folders: folders.map((fo) => ({
         id: fo.id,
         name: fo.name,
@@ -105,41 +285,51 @@ export function createApp(db) {
         feeds: feeds.filter((f) => f.folderId === fo.id),
       })),
       unfiled: feeds.filter((f) => f.folderId == null),
-      mutes: db.prepare('SELECT id, phrase, whole_word, feed_id FROM mutes ORDER BY phrase').all().map((m) => ({
-        id: m.id,
-        phrase: m.phrase,
-        wholeWord: !!m.whole_word,
-        feedId: m.feed_id,
-      })),
+      mutes: db
+        .prepare(
+          `SELECT m.id, m.phrase, m.whole_word, sub.id AS sub_id FROM mutes m
+           LEFT JOIN subscriptions sub ON sub.feed_id = m.feed_id AND sub.user_id = m.user_id
+           WHERE m.user_id = ? ORDER BY m.phrase`
+        )
+        .all(uid)
+        .map((m) => ({ id: m.id, phrase: m.phrase, wholeWord: !!m.whole_word, feedId: m.sub_id })),
     });
   });
+  let lastAutoRefresh = Date.now();
 
-  app.post('/api/folders', (req, res) => {
-    const name = String(req.body?.name || '').trim();
+  api.post('/folders', (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 80);
     if (!name) return res.status(400).json({ error: 'Folder name is required' });
     try {
-      const r = db.prepare('INSERT INTO folders (name, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders))').run(name);
+      const r = db
+        .prepare('INSERT INTO folders (user_id, name, position) VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders WHERE user_id = ?))')
+        .run(req.user.id, name, req.user.id);
       res.status(201).json({ id: Number(r.lastInsertRowid), name });
     } catch {
       res.status(409).json({ error: 'A folder with that name already exists' });
     }
   });
 
-  app.patch('/api/folders/:id', (req, res) => {
-    const name = String(req.body?.name || '').trim();
+  api.patch('/folders/:id', (req, res) => {
+    const name = String(req.body?.name || '').trim().slice(0, 80);
     if (!name) return res.status(400).json({ error: 'Folder name is required' });
-    db.prepare('UPDATE folders SET name = ? WHERE id = ?').run(name, id(req.params.id));
+    try {
+      db.prepare('UPDATE folders SET name = ? WHERE id = ? AND user_id = ?').run(name, num(req.params.id), req.user.id);
+    } catch {
+      return res.status(409).json({ error: 'A folder with that name already exists' });
+    }
     res.status(204).end();
   });
 
-  app.delete('/api/folders/:id', (req, res) => {
-    db.prepare('DELETE FROM folders WHERE id = ?').run(id(req.params.id)); // feeds fall back to "unfiled"
+  api.delete('/folders/:id', (req, res) => {
+    db.prepare('DELETE FROM folders WHERE id = ? AND user_id = ?').run(num(req.params.id), req.user.id); // feeds fall back to "unfiled"
     res.status(204).end();
   });
 
-  app.post(
-    '/api/feeds',
+  api.post(
+    '/feeds',
     wrap(async (req, res) => {
+      const uid = req.user.id;
       let url = String(req.body?.url || '').trim();
       if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
       try {
@@ -147,80 +337,95 @@ export function createApp(db) {
       } catch {
         return res.status(400).json({ error: 'That does not look like a web address' });
       }
-      if (db.prepare('SELECT id FROM feeds WHERE xml_url = ?').get(url)) {
+      if (db.prepare('SELECT COUNT(*) AS n FROM subscriptions WHERE user_id = ?').get(uid).n >= MAX_FEEDS) {
+        return res.status(403).json({ error: `You can follow up to ${MAX_FEEDS} feeds` });
+      }
+      const folderId = req.body?.folderId ? num(req.body.folderId) : null;
+      if (folderId && !ownsFolder(uid, folderId)) return res.status(400).json({ error: 'Unknown folder' });
+
+      let feed = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(url);
+      let parsed = null;
+      if (!feed) {
+        try {
+          parsed = await fetchFeed(url);
+        } catch (e) {
+          return res.status(422).json({ error: `Could not read that feed: ${e.message}` });
+        }
+        db.prepare('INSERT OR IGNORE INTO feeds (xml_url, html_url, title, last_fetched) VALUES (?, ?, ?, ?)').run(url, parsed.htmlUrl || '', (parsed.title || url).slice(0, 200), Date.now());
+        feed = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(url);
+      }
+      if (db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND feed_id = ?').get(uid, feed.id)) {
         return res.status(409).json({ error: 'You already follow that feed' });
       }
-      let parsed;
-      try {
-        parsed = await fetchFeed(url);
-      } catch (e) {
-        return res.status(422).json({ error: `Could not read that feed: ${e.message}` });
-      }
-      const folderId = req.body?.folderId ? id(req.body.folderId) : null;
+      const title = String(req.body?.title || feed.title || url).trim().slice(0, 200);
       const r = db
-        .prepare('INSERT INTO feeds (folder_id, title, xml_url, html_url, last_fetched, position) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM feeds))')
-        .run(folderId, (req.body?.title || parsed.title || url).trim(), url, parsed.htmlUrl || '', Date.now());
-      const feed = db.prepare('SELECT * FROM feeds WHERE id = ?').get(Number(r.lastInsertRowid));
-      await refreshFeed(db, feed, RETENTION_DAYS);
-      res.status(201).json({ id: feed.id });
+        .prepare(
+          `INSERT INTO subscriptions (user_id, feed_id, folder_id, title, position)
+           VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM subscriptions WHERE user_id = ?))`
+        )
+        .run(uid, feed.id, folderId, title, uid);
+      if (parsed) await refreshFeed(db, feed, RETENTION_DAYS); // first fill; existing feeds already have stories
+      markMutedRead(db, uid);
+      res.status(201).json({ id: Number(r.lastInsertRowid) });
     })
   );
 
-  app.patch('/api/feeds/:id', (req, res) => {
-    const f = db.prepare('SELECT * FROM feeds WHERE id = ?').get(id(req.params.id));
-    if (!f) return res.status(404).json({ error: 'Not found' });
-    const title = req.body?.title !== undefined ? String(req.body.title).trim() || f.title : f.title;
-    const folderId = req.body?.folderId !== undefined ? (req.body.folderId ? id(req.body.folderId) : null) : f.folder_id;
-    const moved = folderId !== f.folder_id;
-    db.prepare('UPDATE feeds SET title = ?, folder_id = ?, position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM feeds) ELSE position END WHERE id = ?')
-      .run(title, folderId, moved ? 1 : 0, f.id);
-    res.status(204).end();
-  });
-
-  app.delete('/api/feeds/:id', (req, res) => {
-    db.prepare('DELETE FROM feeds WHERE id = ?').run(id(req.params.id));
-    res.status(204).end();
-  });
-
-  app.post(
-    '/api/feeds/:id/refresh',
-    wrap(async (req, res) => {
-      const f = db.prepare('SELECT * FROM feeds WHERE id = ?').get(id(req.params.id));
-      if (!f) return res.status(404).json({ error: 'Not found' });
-      res.json(await refreshFeed(db, f, RETENTION_DAYS));
-    })
-  );
-
-  // Refresh runs queue one after another, so each one reads the feed list as it is when it starts.
-  let queue = Promise.resolve();
-  const runRefresh = () => {
-    const run = queue.then(() => refreshAll(db, RETENTION_DAYS));
-    queue = run.catch(() => {});
-    return run;
-  };
-  app.post('/api/refresh', wrap(async (req, res) => res.json(await runRefresh())));
-  app.locals.refresh = runRefresh;
-
-  // Hosts like GoDaddy idle the app between visits, so timers can't be relied on.
-  // Opening the reader refreshes feeds in the background if the last refresh is stale.
-  let lastRefresh = 0;
-  app.use('/api/feeds', (req, res, next) => {
-    if (req.method === 'GET' && Date.now() - lastRefresh > REFRESH_MINUTES * 60_000) {
-      lastRefresh = Date.now();
-      runRefresh().catch((e) => console.error('Refresh failed', e));
+  api.patch('/feeds/:id', (req, res) => {
+    const uid = req.user.id;
+    const sub = ownsSub(uid, num(req.params.id));
+    if (!sub) return res.status(404).json({ error: 'Not found' });
+    const title = req.body?.title !== undefined ? String(req.body.title).trim().slice(0, 200) || sub.title : sub.title;
+    let folderId = sub.folder_id;
+    if (req.body?.folderId !== undefined) {
+      folderId = req.body.folderId ? num(req.body.folderId) : null;
+      if (folderId && !ownsFolder(uid, folderId)) return res.status(400).json({ error: 'Unknown folder' });
     }
-    next();
+    const moved = folderId !== sub.folder_id;
+    db.prepare(
+      `UPDATE subscriptions SET title = ?, folder_id = ?,
+         position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM subscriptions WHERE user_id = ?) ELSE position END
+       WHERE id = ?`
+    ).run(title, folderId, moved ? 1 : 0, uid, sub.id);
+    res.status(204).end();
   });
 
-  // Save a new manual order. body: { folders: [folderId...], feeds: { "<folderId>|unfiled": [feedId...] } }
-  app.put('/api/order', (req, res) => {
+  api.delete('/feeds/:id', (req, res) => {
+    const uid = req.user.id;
+    const sub = ownsSub(uid, num(req.params.id));
+    if (!sub) return res.status(204).end();
+    db.prepare('DELETE FROM subscriptions WHERE id = ?').run(sub.id);
+    db.prepare('DELETE FROM mutes WHERE user_id = ? AND feed_id = ?').run(uid, sub.feed_id);
+    dropOrphanFeeds();
+    res.status(204).end();
+  });
+
+  api.post(
+    '/feeds/:id/refresh',
+    wrap(async (req, res) => {
+      const sub = ownsSub(req.user.id, num(req.params.id));
+      if (!sub) return res.status(404).json({ error: 'Not found' });
+      res.json(await refreshFeed(db, db.prepare('SELECT * FROM feeds WHERE id = ?').get(sub.feed_id), RETENTION_DAYS));
+    })
+  );
+
+  // Refreshes this person's feeds, at most once a minute.
+  api.post(
+    '/refresh',
+    wrap(async (req, res) => {
+      if (!refreshLimit.take(`u${req.user.id}`)) return res.json({ feeds: 0, added: 0, throttled: true });
+      res.json(await runRefresh({ userId: req.user.id }));
+    })
+  );
+
+  api.put('/order', (req, res) => {
+    const uid = req.user.id;
     const { folders = [], feeds = {} } = req.body || {};
-    const setFolder = db.prepare('UPDATE folders SET position = ? WHERE id = ?');
-    const setFeed = db.prepare('UPDATE feeds SET position = ? WHERE id = ?');
+    const setFolder = db.prepare('UPDATE folders SET position = ? WHERE id = ? AND user_id = ?');
+    const setSub = db.prepare('UPDATE subscriptions SET position = ? WHERE id = ? AND user_id = ?');
     db.exec('BEGIN');
     try {
-      folders.forEach((fid, i) => setFolder.run(i + 1, id(fid)));
-      for (const list of Object.values(feeds)) list.forEach((fid, i) => setFeed.run(i + 1, id(fid)));
+      folders.forEach((fid, i) => setFolder.run(i + 1, num(fid), uid));
+      for (const list of Object.values(feeds)) list.forEach((sid, i) => setSub.run(i + 1, num(sid), uid));
       db.exec('COMMIT');
     } catch (e) {
       db.exec('ROLLBACK');
@@ -231,7 +436,8 @@ export function createApp(db) {
 
   // ----- OPML import and export -----
 
-  app.post('/api/import', (req, res) => {
+  api.post('/import', (req, res) => {
+    const uid = req.user.id;
     let groups;
     try {
       groups = parseOpml(String(req.body || ''));
@@ -241,21 +447,30 @@ export function createApp(db) {
     let folders = 0;
     let feeds = 0;
     let skipped = 0;
+    let have = db.prepare('SELECT COUNT(*) AS n FROM subscriptions WHERE user_id = ?').get(uid).n;
     db.exec('BEGIN');
     try {
-      const findFolder = db.prepare('SELECT id FROM folders WHERE name = ?');
-      const newFolder = db.prepare('INSERT INTO folders (name, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders))');
-      const newFeed = db.prepare('INSERT OR IGNORE INTO feeds (folder_id, title, xml_url, html_url, position) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM feeds))');
+      const findFolder = db.prepare('SELECT id FROM folders WHERE user_id = ? AND name = ?');
+      const newFolder = db.prepare('INSERT INTO folders (user_id, name, position) VALUES (?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders WHERE user_id = ?))');
+      const addFeed = db.prepare('INSERT OR IGNORE INTO feeds (xml_url, html_url, title) VALUES (?, ?, ?)');
+      const findFeed = db.prepare('SELECT id FROM feeds WHERE xml_url = ?');
+      const addSub = db.prepare(
+        `INSERT OR IGNORE INTO subscriptions (user_id, feed_id, folder_id, title, position)
+         VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM subscriptions WHERE user_id = ?))`
+      );
       for (const g of groups) {
-        let fid = findFolder.get(g.name)?.id;
+        let fid = findFolder.get(uid, g.name.slice(0, 80))?.id;
         if (!fid) {
-          fid = Number(newFolder.run(g.name).lastInsertRowid);
+          fid = Number(newFolder.run(uid, g.name.slice(0, 80), uid).lastInsertRowid);
           folders++;
         }
         for (const f of g.feeds) {
-          const r = newFeed.run(fid, f.title || f.xmlUrl, f.xmlUrl, f.htmlUrl);
-          if (r.changes) feeds++;
-          else skipped++;
+          if (!/^https?:\/\//i.test(f.xmlUrl) || have >= MAX_FEEDS) { skipped++; continue; }
+          const title = (f.title || f.xmlUrl).slice(0, 200);
+          addFeed.run(f.xmlUrl, f.htmlUrl || '', title);
+          const feedId = findFeed.get(f.xmlUrl).id;
+          const r = addSub.run(uid, feedId, fid, title, uid);
+          if (r.changes) { feeds++; have++; } else skipped++;
         }
       }
       db.exec('COMMIT');
@@ -263,94 +478,115 @@ export function createApp(db) {
       db.exec('ROLLBACK');
       return res.status(500).json({ error: e.message });
     }
-    runRefresh(); // fetch in the background; the library fills in as feeds respond
+    runRefresh({ unfetched: true }).catch((e) => console.error('Import refresh failed', e)); // fills in as feeds respond
     res.json({ folders, feeds, skipped });
   });
 
-  app.get('/api/export', (req, res) => {
-    const folders = db.prepare('SELECT id, name FROM folders ORDER BY position, name').all().map((f) => ({
-      name: f.name,
-      feeds: db.prepare('SELECT title, xml_url, html_url FROM feeds WHERE folder_id = ? ORDER BY position, id').all(f.id).map((x) => ({
-        title: x.title,
-        xml_url: x.xml_url,
-        html_url: x.html_url,
-      })),
-    }));
+  api.get('/export', (req, res) => {
+    const uid = req.user.id;
+    const subsIn = (folderId) =>
+      db
+        .prepare(
+          `SELECT sub.title, f.xml_url, f.html_url FROM subscriptions sub JOIN feeds f ON f.id = sub.feed_id
+           WHERE sub.user_id = ? AND sub.folder_id ${folderId == null ? 'IS NULL' : '= ?'} ORDER BY sub.position, sub.id`
+        )
+        .all(...(folderId == null ? [uid] : [uid, folderId]));
+    const folders = db.prepare('SELECT id, name FROM folders WHERE user_id = ? ORDER BY position, name').all(uid).map((f) => ({ name: f.name, feeds: subsIn(f.id) }));
+    const loose = subsIn(null);
+    if (loose.length) folders.push({ name: 'Unsorted', feeds: loose });
     res.type('text/x-opml').attachment('therewasthis.opml').send(buildOpml(folders));
   });
 
   // ----- Items -----
 
-  app.get('/api/items', (req, res) => {
+  api.get('/items', (req, res) => {
+    const uid = req.user.id;
     const scope = scopeSql(req.query.scope);
     const rows = db
-      .prepare(
-        `SELECT i.id, i.feed_id, f.title AS feed_title, i.title, i.author, i.url, i.summary, i.published, i.is_read, i.starred
-         FROM items i JOIN feeds f ON f.id = i.feed_id
-         WHERE ${scope.sql}
-         ORDER BY i.published DESC LIMIT 400`
-      )
-      .all(...scope.params);
-    const mutes = loadMutes(db);
+      .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')} ORDER BY i.published DESC LIMIT 400`)
+      .all({ u: uid, ...(scope.params.length ? { p: scope.params[0] } : {}) });
+    const mutes = loadMutes(db, uid);
     res.json({ items: rows.filter((r) => !isMuted(r, mutes)).slice(0, 200).map(itemOut) });
   });
 
-  app.get('/api/items/:id', (req, res) => {
-    const r = db
-      .prepare(
-        `SELECT i.*, f.title AS feed_title FROM items i JOIN feeds f ON f.id = i.feed_id WHERE i.id = ?`
-      )
-      .get(id(req.params.id));
+  api.get('/items/:id', (req, res) => {
+    const uid = req.user.id;
+    const r = visibleItem(uid, num(req.params.id));
     if (!r) return res.status(404).json({ error: 'Not found' });
-    res.json({ ...itemOut(r), related: findRelated(db, { id: r.id, feed_id: r.feed_id, title: r.title, published: r.published }) });
+    res.json({ ...itemOut(r), related: findRelated(db, uid, { id: r.id, feed_id: r.feed_id, title: r.title, published: r.published }) });
   });
 
-  app.get(
-    '/api/items/:id/reader',
+  api.get(
+    '/items/:id/reader',
     wrap(async (req, res) => {
-      const out = await readerView(db, id(req.params.id));
+      if (!visibleItem(req.user.id, num(req.params.id))) return res.status(404).json({ error: 'Not found' });
+      const out = await readerView(db, num(req.params.id));
       if (!out) return res.status(404).json({ error: 'Not found' });
       res.json(out);
     })
   );
 
-  app.post('/api/items/:id/read', (req, res) => {
-    db.prepare('UPDATE items SET is_read = ? WHERE id = ?').run(req.body?.read === false ? 0 : 1, id(req.params.id));
+  const setState = (uid, itemId, column, value) =>
+    db
+      .prepare(`INSERT INTO item_state (user_id, item_id, ${column}) VALUES (?, ?, ?) ON CONFLICT(user_id, item_id) DO UPDATE SET ${column} = excluded.${column}`)
+      .run(uid, itemId, value);
+
+  api.post('/items/:id/read', (req, res) => {
+    if (!visibleItem(req.user.id, num(req.params.id))) return res.status(404).json({ error: 'Not found' });
+    setState(req.user.id, num(req.params.id), 'is_read', req.body?.read === false ? 0 : 1);
     res.status(204).end();
   });
 
-  app.post('/api/items/:id/star', (req, res) => {
-    db.prepare('UPDATE items SET starred = ? WHERE id = ?').run(req.body?.starred ? 1 : 0, id(req.params.id));
+  api.post('/items/:id/star', (req, res) => {
+    if (!visibleItem(req.user.id, num(req.params.id))) return res.status(404).json({ error: 'Not found' });
+    setState(req.user.id, num(req.params.id), 'starred', req.body?.starred ? 1 : 0);
     res.status(204).end();
   });
 
-  app.post('/api/read-all', (req, res) => {
-    const scope = scopeSql(req.body?.scope);
-    const r = db.prepare(`UPDATE items SET is_read = 1 WHERE is_read = 0 AND id IN (SELECT i.id FROM items i WHERE ${scope.sql})`).run(...scope.params);
+  api.post('/read-all', (req, res) => {
+    const uid = req.user.id;
+    const raw = String(req.body?.scope || 'all');
+    const scope = raw === 'unread' ? scopeSql('all') : scopeSql(raw);
+    if (raw === 'starred') return res.json({ marked: 0 });
+    const r = db
+      .prepare(
+        `INSERT INTO item_state (user_id, item_id, is_read)
+         SELECT :u, i.id, 1 ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')}
+         ON CONFLICT(user_id, item_id) DO UPDATE SET is_read = 1 WHERE is_read = 0`
+      )
+      .run({ u: uid, ...(scope.params.length ? { p: scope.params[0] } : {}) });
     res.json({ marked: Number(r.changes) });
   });
 
   // ----- Mute filters -----
 
-  app.post('/api/mutes', (req, res) => {
-    const phrase = String(req.body?.phrase || '').trim();
+  api.post('/mutes', (req, res) => {
+    const uid = req.user.id;
+    const phrase = String(req.body?.phrase || '').trim().slice(0, 100);
     if (phrase.length < 2) return res.status(400).json({ error: 'Enter at least two characters' });
-    const feedId = req.body?.feedId ? id(req.body.feedId) : null;
-    const wholeWord = req.body?.wholeWord === false ? 0 : 1;
-    const r = db.prepare('INSERT INTO mutes (phrase, whole_word, feed_id, created) VALUES (?, ?, ?, ?)').run(phrase, wholeWord, feedId, Date.now());
-    const hidden = markMutedRead(db);
-    res.status(201).json({ id: Number(r.lastInsertRowid), hidden });
+    if (db.prepare('SELECT COUNT(*) AS n FROM mutes WHERE user_id = ?').get(uid).n >= MAX_MUTES) return res.status(403).json({ error: 'That is the most mute filters allowed' });
+    let feedId = null;
+    if (req.body?.feedId) {
+      const sub = ownsSub(uid, num(req.body.feedId));
+      if (!sub) return res.status(400).json({ error: 'Unknown feed' });
+      feedId = sub.feed_id;
+    }
+    const r = db.prepare('INSERT INTO mutes (user_id, phrase, whole_word, feed_id, created) VALUES (?, ?, ?, ?, ?)').run(uid, phrase, req.body?.wholeWord === false ? 0 : 1, feedId, Date.now());
+    res.status(201).json({ id: Number(r.lastInsertRowid), hidden: markMutedRead(db, uid) });
   });
 
-  app.delete('/api/mutes/:id', (req, res) => {
-    db.prepare('DELETE FROM mutes WHERE id = ?').run(id(req.params.id));
+  api.delete('/mutes/:id', (req, res) => {
+    db.prepare('DELETE FROM mutes WHERE id = ? AND user_id = ?').run(num(req.params.id), req.user.id);
     res.status(204).end();
   });
+
+  app.use('/api', api);
+  app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
   // ----- Errors -----
   app.use((err, req, res, _next) => {
     console.error(err);
-    res.status(500).json({ error: 'Something went wrong on the server' });
+    res.status(err.status === 400 || err.type === 'entity.parse.failed' ? 400 : 500).json({ error: err.status === 400 ? 'Bad request' : 'Something went wrong on the server' });
   });
 
   return app;

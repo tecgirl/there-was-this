@@ -22,6 +22,7 @@
       <button id="refreshBtn" type="button">Refresh</button>
       <button id="manageBtn" type="button">Manage feeds</button>
       <button id="themeBtn" type="button">Theme: Auto</button>
+      <button id="accountBtn" type="button" hidden>Account</button>
       <select id="typeSel" aria-label="Typography"></select>
     </nav>
   </header>
@@ -31,6 +32,19 @@
     <section class="list" id="list" aria-label="Stories"></section>
     <article class="reader" id="reader" aria-live="polite"></article>
   </main>
+
+  <div id="auth" class="auth" hidden>
+    <form id="authForm" class="auth-card" autocomplete="on">
+      <h2 class="auth-title">There Was This</h2>
+      <p class="auth-sub" id="authSub">Your own newspaper of the web. Your feeds are private to your account.</p>
+      <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required minlength="8"></label>
+      <label id="codeRow" hidden>Invitation code<input name="code" autocomplete="off"></label>
+      <p class="auth-error" id="authError" role="alert"></p>
+      <button type="submit" id="authSubmit">Sign in</button>
+      <button type="button" id="authSwitch" class="link">Create an account</button>
+    </form>
+  </div>
 
   <div id="toast" class="toast" role="status" hidden></div>
   <input type="file" id="importFile" accept=".opml,.xml,text/xml" hidden>
