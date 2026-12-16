@@ -2,7 +2,8 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fetchFeed, refreshFeed, refreshAll } from './lib/feeds.js';
+import { refreshFeed, refreshAll } from './lib/feeds.js';
+import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
 import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView } from './lib/items.js';
@@ -414,14 +415,22 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
 
       let feed = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(url);
       let parsed = null;
+      let foundAt = null;
       if (!feed) {
+        let found;
         try {
-          parsed = await fetchFeed(url);
+          found = await resolveFeed(url); // also works when given a site address instead of the feed's
         } catch (e) {
           return res.status(422).json({ error: `Could not read that feed: ${e.message}` });
         }
-        db.prepare('INSERT OR IGNORE INTO feeds (xml_url, html_url, title, last_fetched) VALUES (?, ?, ?, ?)').run(url, parsed.htmlUrl || '', (parsed.title || url).slice(0, 200), Date.now());
-        feed = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(url);
+        parsed = found.parsed;
+        if (found.url !== url) foundAt = found.url;
+        feed = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(found.url);
+        if (feed) parsed = null; // someone already follows it; it is already filled
+        else {
+          db.prepare('INSERT OR IGNORE INTO feeds (xml_url, html_url, title, last_fetched) VALUES (?, ?, ?, ?)').run(found.url, parsed.htmlUrl || '', (parsed.title || found.url).slice(0, 200), Date.now());
+          feed = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(found.url);
+        }
       }
       if (db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND feed_id = ?').get(uid, feed.id)) {
         return res.status(409).json({ error: 'You already follow that feed' });
@@ -435,7 +444,43 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         .run(uid, feed.id, folderId, title, uid);
       if (parsed) await refreshFeed(db, feed, RETENTION_DAYS); // first fill; existing feeds already have stories
       markMutedRead(db, uid);
-      res.status(201).json({ id: Number(r.lastInsertRowid) });
+      res.status(201).json({ id: Number(r.lastInsertRowid), feedUrl: foundAt });
+    })
+  );
+
+  // A feed that stopped working: look for where the site's feed lives now.
+  api.post(
+    '/feeds/:id/rediscover',
+    wrap(async (req, res) => {
+      const uid = req.user.id;
+      const sub = ownsSub(uid, num(req.params.id));
+      if (!sub) return res.status(404).json({ error: 'Not found' });
+      const feed = db.prepare('SELECT * FROM feeds WHERE id = ?').get(sub.feed_id);
+      let start = feed.html_url || '';
+      try { new URL(start); } catch { start = new URL(feed.xml_url).origin + '/'; }
+      let found;
+      try {
+        found = await resolveFeed(start);
+      } catch (e) {
+        return res.status(422).json({ error: e.message });
+      }
+      if (found.url === feed.xml_url) return res.status(422).json({ error: 'The feed address is already the one the site advertises, so the site itself may be down or blocking us' });
+      const existing = db.prepare('SELECT * FROM feeds WHERE xml_url = ?').get(found.url);
+      let target = feed;
+      if (existing) {
+        if (db.prepare('SELECT 1 FROM subscriptions WHERE user_id = ? AND feed_id = ?').get(uid, existing.id)) {
+          return res.status(409).json({ error: 'You already follow the new address of this feed. You can remove this old one.' });
+        }
+        db.prepare('UPDATE subscriptions SET feed_id = ? WHERE id = ?').run(existing.id, sub.id);
+        db.prepare('UPDATE mutes SET feed_id = ? WHERE user_id = ? AND feed_id = ?').run(existing.id, uid, feed.id);
+        target = existing;
+      } else {
+        db.prepare('UPDATE feeds SET xml_url = ?, last_error = NULL, html_url = COALESCE(NULLIF(?, \'\'), html_url) WHERE id = ?').run(found.url, found.parsed.htmlUrl || '', feed.id);
+        target = { ...feed, xml_url: found.url };
+      }
+      const r = await refreshFeed(db, target, RETENTION_DAYS);
+      markMutedRead(db, uid);
+      res.json({ url: found.url, added: r.added || 0 });
     })
   );
 

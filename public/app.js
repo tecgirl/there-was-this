@@ -723,7 +723,7 @@
           <td class="grip" title="Drag to reorder">⠿</td>
           <td class="grow"><a class="feed-link" href="${esc(f.htmlUrl || f.xmlUrl)}" target="_blank" rel="noopener" title="Open ${esc(f.title)}">${esc(f.title)}</a>
             <input class="feed-edit" hidden value="${esc(f.title)}" data-feed-title="${f.id}" title="${esc(f.xmlUrl)}">
-            ${f.lastError ? `<div class="err">${esc(f.lastError)}</div>` : ''}</td>
+            ${f.lastError ? `<div class="err">${esc(f.lastError)} <button type="button" class="link-btn" data-fix-feed="${f.id}">Find new feed</button></div>` : ''}</td>
           <td><select data-feed-folder="${f.id}">${folderOptions(g.id)}</select></td>
           <td class="nowrap"><button type="button" data-rename-feed="${f.id}">Rename</button>
             <button type="button" data-delete-feed="${f.id}">Remove</button></td>
@@ -831,6 +831,20 @@
       const o = currentOrder();
       return saveOrder(move(o.folders, Number(mf.dataset.id), mf.dataset.moveFolder), o.feeds);
     }
+    const fix = e.target.closest('[data-fix-feed]');
+    if (fix) {
+      fix.disabled = true;
+      fix.textContent = 'Looking…';
+      try {
+        const r = await api(`/feeds/${fix.dataset.fixFeed}/rediscover`, { method: 'POST' });
+        toast(`Found a working feed${r.added ? ` and ${r.added} new ${r.added === 1 ? 'story' : 'stories'}` : ''}.`);
+        await loadFeeds();
+        if (scope !== 'muted') await loadItems().catch(() => {});
+      } catch (err) {
+        toast(err.message);
+      }
+      return renderManage();
+    }
     const rn = e.target.closest('[data-rename-feed]');
     if (rn) {
       const row = rn.closest('tr');
@@ -911,8 +925,8 @@
     try {
       if (kind === 'addFeed') {
         toast('Checking the feed…');
-        await api('/feeds', { method: 'POST', body: { url: form.url.value.trim(), folderId: form.folderId.value ? Number(form.folderId.value) : null } });
-        toast('Feed added');
+        const r = await api('/feeds', { method: 'POST', body: { url: form.url.value.trim(), folderId: form.folderId.value ? Number(form.folderId.value) : null } });
+        toast(r?.feedUrl ? `Feed added. The site's feed is at ${r.feedUrl}` : 'Feed added');
       }
       if (kind === 'addFolder') {
         await api('/folders', { method: 'POST', body: { name: form.name.value.trim() } });
@@ -1024,8 +1038,8 @@
       const f = e.target;
       try {
         toast('Checking the feed…');
-        await api('/feeds', { method: 'POST', body: { url: f.url.value.trim(), folderId: f.folderId.value ? Number(f.folderId.value) : null } });
-        toast('Feed added');
+        const r = await api('/feeds', { method: 'POST', body: { url: f.url.value.trim(), folderId: f.folderId.value ? Number(f.folderId.value) : null } });
+        toast(r?.feedUrl ? `Feed added. The site's feed is at ${r.feedUrl}` : 'Feed added');
         await loadFeeds();
         await loadItems();
       } catch (err) {
