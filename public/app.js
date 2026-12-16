@@ -749,11 +749,11 @@
 
     const themeLabel = () => {
       const p = window.TWT_THEME.getPref();
-      $('#themeBtn').textContent = 'Theme: ' + (p === 'auto' ? 'Auto' : p === 'dark' ? 'Dark' : 'Light');
+      $('#themeBtn').textContent = 'Theme: ' + ({ auto: 'Auto', sun: 'Sunrise/sunset', light: 'Light', dark: 'Dark' }[p] || 'Auto');
     };
     $('#themeBtn').addEventListener('click', () => {
-      const order = ['auto', 'light', 'dark'];
-      const next = order[(order.indexOf(window.TWT_THEME.getPref()) + 1) % 3];
+      const order = ['auto', 'sun', 'light', 'dark'];
+      const next = order[(order.indexOf(window.TWT_THEME.getPref()) + 1) % order.length];
       window.TWT_THEME.setPref(next);
       themeLabel();
     });

@@ -1,13 +1,16 @@
-// Light or dark is decided on this device. In Auto mode it follows local sunrise and sunset at the
-// device's location; without a location it uses 7am to 7pm. Loaded synchronously in <head> so the
-// right theme is set before the page paints.
+// Light or dark is decided on this device. Auto switches at 7am and 7pm. Sun follows local sunrise
+// and sunset, and only asks for the device location when someone chooses it. Light and Dark are fixed.
+// Loaded synchronously in <head> so the right theme is set before the page paints.
 (function () {
   var PREF_KEY = 'twt-theme';
   var LOC_KEY = 'twt-location';
   var DAY_MS = 864e5;
 
   function getPref() {
-    return localStorage.getItem(PREF_KEY) || 'auto';
+    var p = localStorage.getItem(PREF_KEY);
+    // Anyone who already shared a location under the old Auto (nothing chosen yet) keeps sunrise/sunset.
+    if (!p) return getLoc() ? 'sun' : 'auto';
+    return p;
   }
 
   function getLoc() {
@@ -42,8 +45,8 @@
 
   function isDark(now) {
     var pref = getPref();
-    if (pref !== 'auto') return pref === 'dark';
-    var loc = getLoc();
+    if (pref === 'light' || pref === 'dark') return pref === 'dark';
+    var loc = pref === 'sun' ? getLoc() : null;
     if (!loc) return now.getHours() < 7 || now.getHours() >= 19;
     // Sunrise and sunset can fall on a neighbouring UTC day for locations far from Greenwich, so
     // check the days either side. The most recent sunrise or sunset before now decides the theme.
@@ -67,26 +70,34 @@
     document.documentElement.dataset.pref = getPref();
   }
 
-  // Ask once a day for the device location. Coordinates are rounded and kept only in this browser.
-  function locate() {
+  function save(p) {
+    localStorage.setItem(LOC_KEY, JSON.stringify({
+      lat: Math.round(p.coords.latitude * 100) / 100,
+      lng: Math.round(p.coords.longitude * 100) / 100,
+      at: Date.now(),
+    }));
+    apply();
+  }
+
+  // Sun mode needs the device location. Coordinates are rounded and kept only in this browser.
+  // `ask` is true only when someone has just chosen Sun, which is what lets the browser prompt.
+  // On later visits it refreshes quietly, and only if permission was already given.
+  function locate(ask) {
+    if (!navigator.geolocation) return;
     var loc = getLoc();
-    if (!navigator.geolocation || (loc && Date.now() - loc.at < DAY_MS)) return;
-    navigator.geolocation.getCurrentPosition(
-      function (p) {
-        localStorage.setItem(LOC_KEY, JSON.stringify({
-          lat: Math.round(p.coords.latitude * 100) / 100,
-          lng: Math.round(p.coords.longitude * 100) / 100,
-          at: Date.now(),
-        }));
-        apply();
-      },
-      function () { /* permission refused: the 7am to 7pm fallback stays in place */ },
-      { maximumAge: DAY_MS, timeout: 10000 }
-    );
+    if (!ask && loc && Date.now() - loc.at < DAY_MS) return;
+    var go = function () {
+      navigator.geolocation.getCurrentPosition(save, function () { /* refused: 7am to 7pm stays */ }, { maximumAge: DAY_MS, timeout: 10000 });
+    };
+    if (ask) return go();
+    if (navigator.permissions && navigator.permissions.query) {
+      navigator.permissions.query({ name: 'geolocation' }).then(function (s) { if (s.state === 'granted') go(); }, function () {});
+    }
   }
 
   function setPref(value) {
     localStorage.setItem(PREF_KEY, value);
+    if (value === 'sun') locate(true);
     apply();
   }
 
@@ -106,7 +117,7 @@
   document.documentElement.dataset.type = getType();
 
   apply();
-  locate();
+  if (getPref() === 'sun') locate(false);
   setInterval(apply, 10 * 60 * 1000);
   window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType };
 })();
