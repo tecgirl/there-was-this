@@ -538,13 +538,13 @@ button { -webkit-tap-highlight-color: transparent; }
 /* ---------- Phones: one pane at a time ---------- */
 .mobbar { display: none; }
 @media (max-width: 680px) {
-  .mobbar { display: block; position: sticky; top: 0; z-index: 20; background: var(--paper); border-bottom: 1px solid var(--rule); padding: 8px 12px; }
+  .mobbar { display: block !important; position: sticky; top: 0; z-index: 20; background: var(--paper); border-bottom: 1px solid var(--rule); padding: 8px 12px; }
   .mobbar button { width: 100%; text-align: left; padding: 10px 12px; font-size: 14px; }
   body[data-view='list'] .sidebar, body[data-view='list'] .reader { display: none; }
   body[data-view='reader'] .sidebar, body[data-view='reader'] .list, body[data-view='reader'] .masthead { display: none; }
   body[data-view='menu'] .list, body[data-view='menu'] .reader { display: none; }
 }
-body.locked .mobbar { display: none; }
+body.locked .mobbar { display: none !important; }
 
 .hidden-note { padding: 6px 14px; font-family: var(--mono); font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--select); }
 .hidden-note .link-btn { text-decoration: underline dotted; }
