@@ -10,8 +10,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 8080);
 console.log(`Starting There Was This on Node ${process.version}, port ${PORT}`);
 
-// Use DATA_DIR if it is writable; otherwise fall back to a temp folder so the app still starts.
-let dataDir = process.env.DATA_DIR || path.join(here, 'data');
+// Where the database lives: DATA_DIR if set, else the host's durable private storage (/private on
+// Airo, which survives deploys), else ./data. If the chosen folder is not writable, fall back to a
+// temp folder so the app still starts.
+let dataDir = process.env.DATA_DIR || (fs.existsSync('/private') ? '/private' : path.join(here, 'data'));
 try {
   fs.mkdirSync(dataDir, { recursive: true });
   fs.accessSync(dataDir, fs.constants.W_OK);
@@ -22,7 +24,13 @@ try {
 }
 console.log(`Database folder: ${dataDir}`);
 
-const db = openDb(path.join(dataDir, 'reader.sqlite'));
+const dbFile = path.join(dataDir, 'reader.sqlite');
+const existed = fs.existsSync(dbFile);
+const db = openDb(dbFile);
+const users = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
+console.log(existed ? `Existing database found with ${users} account(s).` : 'No database found: created a new, empty one. If this appears after every deploy, the host is not keeping this folder.');
+const admins = (process.env.ADMIN_USERS || '').split(',').filter((x) => x.trim()).length;
+console.log(admins ? `Admin usernames configured: ${admins}` : 'No ADMIN_USERS set, so nobody has the Admin screen.');
 const app = createApp(db);
 app.listen(PORT, '0.0.0.0', () => console.log(`Ready on port ${PORT}`));
 const mins = Number(process.env.REFRESH_MINUTES || 30);

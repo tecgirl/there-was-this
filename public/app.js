@@ -339,15 +339,19 @@
       h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
     }
 
-    h += `<div class="section-label">Mute filters</div>`;
-    if (!data.mutes.length) {
-      h += `<div class="mute-row" style="color:var(--muted)">None yet. Add one below, or use “Mute…” in the reader.</div>`;
+    // Collapsed by default; the choice is remembered in this browser.
+    const mutesOpen = localStorage.getItem('twt-mutes-open') === '1';
+    h += `<div class="section-label mutes-head"><button type="button" class="link-btn" data-toggle-mutes aria-expanded="${mutesOpen}">${mutesOpen ? '▾' : '▸'} Mute filters${data.mutes.length ? ` (${data.mutes.length})` : ''}</button>
+      <button type="button" class="link-btn" data-open-mutes title="Add or manage mute filters">+ Add</button></div>`;
+    if (mutesOpen) {
+      if (!data.mutes.length) {
+        h += `<div class="mute-row" style="color:var(--muted)">None yet. Use “+ Add”, or “Mute…” in the reader.</div>`;
+      }
+      for (const m of data.mutes) {
+        h += `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}</span>
+          <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`;
+      }
     }
-    for (const m of data.mutes) {
-      h += `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}</span>
-        <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`;
-    }
-    h += `<div class="mute-row"><button type="button" data-open-mutes>+ Add a mute filter</button></div>`;
 
     const options = [`<option value="">Unfiled</option>`]
       .concat(data.folders.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`))
@@ -871,6 +875,10 @@
       }
       const folderName = t.closest('[data-folder]');
       if (folderName && folderName.dataset.folder !== 'unfiled') return setScope('folder:' + folderName.dataset.folder);
+      if (t.closest('[data-toggle-mutes]')) {
+        localStorage.setItem('twt-mutes-open', localStorage.getItem('twt-mutes-open') === '1' ? '0' : '1');
+        return renderSidebar();
+      }
       if (t.closest('[data-open-mutes]')) return openMutes();
       const unmute = t.closest('[data-unmute]');
       if (unmute) {
