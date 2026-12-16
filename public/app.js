@@ -204,6 +204,7 @@
         <button id="starBtn" type="button">${d.starred ? '★ Starred' : '☆ Star'}</button>
         <button id="readBtn" type="button">${d.read ? 'Mark unread' : 'Mark read'}</button>
         <button id="muteToggle" type="button">Mute…</button>
+        <select id="readerType" aria-label="Typeface" title="Typeface (press t to cycle)">${typeOptions()}</select>
       </div>
       <form class="mute-box" id="muteBox">
         <input name="phrase" placeholder="word or phrase" required minlength="2" size="18">
@@ -217,12 +218,28 @@
     const reader = $('#reader');
     reader.scrollTop = 0;
     reader.querySelectorAll('.body a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
+    // Drop cap on the first real paragraph, wherever the article HTML nests it.
+    const firstP = [...reader.querySelectorAll('.body p')].find((p) => p.textContent.trim().length > 80);
+    if (firstP) firstP.classList.add('dropcap');
+    $('#readerType').value = window.TWT_THEME.getType();
     reader.dataset.item = d.id;
     reader.dataset.feedId = d.feedId;
     reader.dataset.url = d.url || '';
     reader.dataset.title = d.title;
     reader.dataset.read = d.read ? '1' : '0';
     reader.dataset.starred = d.starred ? '1' : '0';
+  }
+
+  const typeOptions = () =>
+    window.TWT_THEME.types.map(([v, n]) => `<option value="${v}">Type: ${n}</option>`).join('');
+
+  // Keep the masthead menu and the reader menu showing the same choice.
+  function applyType(v) {
+    window.TWT_THEME.setType(v);
+    const top = $('#typeSel');
+    const inReader = $('#readerType');
+    if (top) top.value = v;
+    if (inReader) inReader.value = v;
   }
 
   async function share() {
@@ -298,6 +315,10 @@
       dlg.addEventListener('change', manageChange);
       dlg.addEventListener('focusout', manageBlur);
       dlg.addEventListener('submit', manageSubmit);
+      dlg.addEventListener('dragstart', manageDragStart);
+      dlg.addEventListener('dragover', manageDragOver);
+      dlg.addEventListener('dragend', manageDragEnd);
+      dlg.addEventListener('drop', (e) => e.preventDefault());
     }
     renderManage();
     dlg.showModal();
@@ -311,7 +332,9 @@
 
   function renderManage() {
     const dlg = $('#manage');
+    const scrollTop = dlg.querySelector('.dialog-inner')?.scrollTop || 0;
     const groups = data.folders.map((f) => ({ id: f.id, name: f.name, feeds: f.feeds }));
+    if (data.unfiled.length) groups.push({ id: null, name: 'Unfiled', feeds: data.unfiled });
     let h = `<div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:baseline">
         <h2>Manage feeds</h2><button type="button" data-close>Close</button></div>
@@ -326,31 +349,159 @@
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button type="button" data-import>Import OPML</button>
         <a class="button" href="/api/export">Export OPML</a>
-      </div>`;
-    for (const g of groups.concat(data.unfiled.length ? [{ id: null, name: 'Unfiled', feeds: data.unfiled }] : [])) {
-      h += `<div class="section-label" style="display:flex;gap:8px;align-items:center">
-        ${g.id == null ? `<span style="flex:1">Unfiled</span>` : `<input value="${esc(g.name)}" data-folder-name="${g.id}" style="flex:1;font-family:var(--mono);text-transform:uppercase">
-        <button type="button" data-delete-folder="${g.id}" title="Delete folder (feeds stay, moved to Unfiled)">Delete folder</button>`}
       </div>
-      <table class="feed-table"><tbody>`;
-      if (!g.feeds.length) h += `<tr><td colspan="4" style="color:var(--muted)">No feeds in this folder.</td></tr>`;
-      for (const f of g.feeds) {
-        h += `<tr>
+      <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
+        <span>Folders and feeds · drag ⠿ or use the arrows to reorder</span>
+        <button type="button" data-sort-folders>Sort folders A–Z</button></div>
+      <div id="groups">`;
+    groups.forEach((g, gi) => {
+      const key = g.id == null ? 'unfiled' : g.id;
+      const movable = g.id != null;
+      h += `<div class="mgroup" data-gid="${key}">
+      <div class="section-label ghead">
+        ${movable ? `<span class="grip" data-grip draggable="true" title="Drag to reorder folder">⠿</span>` : ''}
+        ${movable ? `<input value="${esc(g.name)}" data-folder-name="${g.id}" style="flex:1;font-family:var(--mono);text-transform:uppercase">`
+                  : `<span style="flex:1">Unfiled</span>`}
+        ${movable ? `<button type="button" data-move-folder="up" data-id="${g.id}" title="Move folder up" ${gi === 0 ? 'disabled' : ''}>▲</button>
+        <button type="button" data-move-folder="down" data-id="${g.id}" title="Move folder down" ${gi >= data.folders.length - 1 ? 'disabled' : ''}>▼</button>` : ''}
+        <button type="button" data-sort-feeds="${key}" title="Sort this folder's feeds A–Z">A–Z</button>
+        ${movable ? `<button type="button" data-delete-folder="${g.id}" title="Delete folder (feeds stay, moved to Unfiled)">Delete</button>` : ''}
+      </div>
+      <table class="feed-table"><tbody data-gid="${key}">`;
+      if (!g.feeds.length) h += `<tr class="nodrag"><td colspan="5" style="color:var(--muted)">No feeds in this folder.</td></tr>`;
+      g.feeds.forEach((f, fi) => {
+        h += `<tr data-fid="${f.id}" draggable="true">
+          <td class="grip" title="Drag to reorder">⠿</td>
           <td class="grow"><input value="${esc(f.title)}" data-feed-title="${f.id}" title="${esc(f.xmlUrl)}">
             ${f.lastError ? `<div class="err">${esc(f.lastError)}</div>` : ''}</td>
+          <td class="nowrap"><button type="button" data-move-feed="up" data-id="${f.id}" ${fi === 0 ? 'disabled' : ''} title="Move up">▲</button>
+            <button type="button" data-move-feed="down" data-id="${f.id}" ${fi === g.feeds.length - 1 ? 'disabled' : ''} title="Move down">▼</button></td>
           <td><select data-feed-folder="${f.id}">${folderOptions(g.id)}</select></td>
-          <td><a href="${esc(f.htmlUrl || f.xmlUrl)}" target="_blank" rel="noopener">site ↗</a></td>
-          <td><button type="button" data-delete-feed="${f.id}">Remove</button></td>
+          <td class="nowrap"><a href="${esc(f.htmlUrl || f.xmlUrl)}" target="_blank" rel="noopener">site ↗</a>
+            <button type="button" data-delete-feed="${f.id}">Remove</button></td>
         </tr>`;
-      }
-      h += `</tbody></table>`;
-    }
-    h += `</div>`;
+      });
+      h += `</tbody></table></div>`;
+    });
+    h += `</div></div>`;
     dlg.innerHTML = h;
+    dlg.querySelector('.dialog-inner').scrollTop = scrollTop;
+  }
+
+  // ---------- ordering ----------
+
+  async function saveOrder(folderIds, feedMap) {
+    try {
+      await api('/order', { method: 'PUT', body: { folders: folderIds, feeds: feedMap } });
+    } catch (e) {
+      toast(e.message);
+    }
+    await loadFeeds();
+    if ($('#manage')?.open) renderManage();
+  }
+
+  // The current order, straight from the loaded data.
+  function currentOrder() {
+    const feedMap = {};
+    for (const f of data.folders) feedMap[f.id] = f.feeds.map((x) => x.id);
+    feedMap.unfiled = data.unfiled.map((x) => x.id);
+    return { folders: data.folders.map((f) => f.id), feeds: feedMap };
+  }
+
+  const byTitle = (list) => list.slice().sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+  const move = (arr, id, dir) => {
+    const i = arr.indexOf(id);
+    const j = dir === 'up' ? i - 1 : i + 1;
+    if (i < 0 || j < 0 || j >= arr.length) return arr;
+    const out = arr.slice();
+    [out[i], out[j]] = [out[j], out[i]];
+    return out;
+  };
+
+  // The order shown on screen after a drag, read back from the dialog.
+  function orderFromDom() {
+    const feedMap = {};
+    $('#manage').querySelectorAll('.mgroup').forEach((g) => {
+      feedMap[g.dataset.gid] = [...g.querySelectorAll('tr[data-fid]')].map((r) => Number(r.dataset.fid));
+    });
+    const folders = [...$('#manage').querySelectorAll('.mgroup')]
+      .filter((g) => g.dataset.gid !== 'unfiled')
+      .map((g) => Number(g.dataset.gid));
+    return { folders, feedMap };
+  }
+
+  let dragging = null; // { type: 'feed'|'folder', el }
+
+  function manageDragStart(e) {
+    const t = e.target;
+    if (t.matches?.('.ghead .grip')) {
+      const grp = t.closest('.mgroup');
+      dragging = { type: 'folder', el: grp };
+      // Fold every folder to its header so they all fit on screen while dragging.
+      requestAnimationFrame(() => $('#groups')?.classList.add('folder-dragging'));
+      e.dataTransfer.setDragImage(grp.querySelector('.ghead'), 20, 10);
+    } else if (t.matches?.('tr[data-fid]')) {
+      dragging = { type: 'feed', el: t };
+    } else {
+      return;
+    }
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', 'x');
+    requestAnimationFrame(() => dragging?.el.classList.add('dragging'));
+  }
+
+  function manageDragOver(e) {
+    if (!dragging) return;
+    if (dragging.type === 'feed') {
+      const over = e.target.closest('tr[data-fid]');
+      if (!over || over === dragging.el || over.parentNode !== dragging.el.parentNode) return;
+      e.preventDefault();
+      const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      over.parentNode.insertBefore(dragging.el, after ? over.nextSibling : over);
+    } else {
+      const over = e.target.closest('.mgroup');
+      if (!over || over === dragging.el || over.dataset.gid === 'unfiled') return;
+      e.preventDefault();
+      const after = e.clientY > over.getBoundingClientRect().top + over.offsetHeight / 2;
+      over.parentNode.insertBefore(dragging.el, after ? over.nextSibling : over);
+    }
+  }
+
+  function manageDragEnd() {
+    if (!dragging) return;
+    dragging.el.classList.remove('dragging');
+    $('#groups')?.classList.remove('folder-dragging');
+    dragging = null;
+    const o = orderFromDom();
+    saveOrder(o.folders, o.feedMap);
   }
 
   async function manageClick(e) {
     const dlg = $('#manage');
+    const mf = e.target.closest('[data-move-folder]');
+    if (mf) {
+      const o = currentOrder();
+      return saveOrder(move(o.folders, Number(mf.dataset.id), mf.dataset.moveFolder), o.feeds);
+    }
+    const mv = e.target.closest('[data-move-feed]');
+    if (mv) {
+      const o = currentOrder();
+      const key = Object.keys(o.feeds).find((k) => o.feeds[k].includes(Number(mv.dataset.id)));
+      o.feeds[key] = move(o.feeds[key], Number(mv.dataset.id), mv.dataset.moveFeed);
+      return saveOrder(o.folders, o.feeds);
+    }
+    if (e.target.closest('[data-sort-folders]')) {
+      const o = currentOrder();
+      o.folders = byTitle(data.folders.map((f) => ({ id: f.id, title: f.name }))).map((f) => f.id);
+      return saveOrder(o.folders, o.feeds);
+    }
+    const sf = e.target.closest('[data-sort-feeds]');
+    if (sf) {
+      const o = currentOrder();
+      const list = sf.dataset.sortFeeds === 'unfiled' ? data.unfiled : data.folders.find((f) => String(f.id) === sf.dataset.sortFeeds).feeds;
+      o.feeds[sf.dataset.sortFeeds] = byTitle(list).map((f) => f.id);
+      return saveOrder(o.folders, o.feeds);
+    }
     if (e.target.closest('[data-close]')) return dlg.close();
     if (e.target.closest('[data-import]')) return $('#importFile').click();
     const delFolder = e.target.closest('[data-delete-folder]');
@@ -459,6 +610,11 @@
     });
     themeLabel();
 
+    const sel = $('#typeSel');
+    sel.innerHTML = typeOptions();
+    sel.value = window.TWT_THEME.getType();
+    sel.addEventListener('change', () => applyType(sel.value));
+
     $('#sidebar').addEventListener('click', async (e) => {
       const t = e.target;
       const navBtn = t.closest('[data-scope]');
@@ -551,6 +707,9 @@
           .catch((err) => toast(err.message));
       }
     });
+    $('#reader').addEventListener('change', (e) => {
+      if (e.target.id === 'readerType') applyType(e.target.value);
+    });
     $('#reader').addEventListener('submit', (e) => {
       if (e.target.id !== 'muteBox') return;
       e.preventDefault();
@@ -562,6 +721,10 @@
     // Keyboard: j and k move through stories when no field has focus.
     document.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input, select, textarea, dialog')) return;
+      if (e.key === 't') {
+        const list = window.TWT_THEME.types.map((t) => t[0]);
+        return applyType(list[(list.indexOf(window.TWT_THEME.getType()) + 1) % list.length]);
+      }
       if (e.key !== 'j' && e.key !== 'k') return;
       if (!items.length) return;
       const idx = items.findIndex((i) => i.id === selectedId);

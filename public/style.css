@@ -8,8 +8,8 @@
   --accent: #b3261e;
   --unread: #b3261e;
   --select: #e4dccb;
-  --display: 'Chivo', 'Helvetica Neue', Arial, sans-serif;
-  --mono: 'Courier Prime', 'Courier New', monospace;
+  --grain: .2;
+  --grain-blend: multiply;
   color-scheme: light;
 }
 
@@ -23,6 +23,8 @@
   --accent: #ff7a6b;
   --unread: #ff7a6b;
   --select: #2a2820;
+  --grain: .05;
+  --grain-blend: screen;
   color-scheme: dark;
 }
 
@@ -91,10 +93,10 @@ input, select, textarea {
 .status { color: var(--accent); }
 .title {
   font-family: var(--display);
-  font-weight: 900;
+  font-weight: 700;
   font-size: clamp(40px, 7vw, 84px);
   line-height: .95;
-  letter-spacing: -.02em;
+  letter-spacing: -.035em;
   margin: 10px 0 6px;
 }
 .tools {
@@ -177,7 +179,7 @@ input, select, textarea {
 }
 .list-head h2 {
   margin: 0;
-  font-weight: 900;
+  font-weight: 700;
   font-size: 22px;
   text-transform: uppercase;
   letter-spacing: -.01em;
@@ -207,14 +209,14 @@ input, select, textarea {
 }
 .story h3 {
   margin: 0;
-  font-weight: 900;
+  font-weight: 700;
   font-size: 17px;
   line-height: 1.18;
-  letter-spacing: -.01em;
+  letter-spacing: -.02em;
 }
-.story.unread h3 { font-weight: 900; }
+.story.unread h3 { font-weight: 700; }
 .story:not(.unread) h3 { font-weight: 700; color: var(--muted); }
-.story .dek { margin: 0; color: var(--muted); font-size: 13.5px; }
+.story .dek { margin: 0; color: var(--muted); font-size: 12.5px; font-family: var(--body); line-height: 1.5; }
 .story .meta { font-family: var(--mono); font-size: 11.5px; color: var(--muted); display: flex; gap: 8px; }
 .story .star { border: 0; padding: 0 2px; font-size: 14px; }
 .story .star:hover { background: transparent; color: var(--accent); }
@@ -235,7 +237,7 @@ input, select, textarea {
   padding-bottom: 4px;
 }
 .reader h1 {
-  font-weight: 900;
+  font-weight: 700;
   font-size: clamp(30px, 4vw, 48px);
   line-height: 1.02;
   letter-spacing: -.02em;
@@ -270,21 +272,21 @@ input, select, textarea {
 .reader .mute-box label { display: flex; gap: 4px; align-items: center; }
 
 .body {
-  font-size: 18px;
-  line-height: 1.6;
+  font-family: var(--body);
+  font-size: 15.5px;
+  line-height: 1.7;
 }
 .body p { margin: 0 0 1em; }
-.body > p:first-of-type::first-letter,
-.body > div:first-child > p:first-of-type::first-letter {
+.body p.dropcap::first-letter {
   float: left;
   font-family: var(--display);
-  font-weight: 900;
+  font-weight: 700;
   font-size: 4.1em;
   line-height: .82;
   padding: .06em .08em 0 0;
 }
 .body img, .body video, .body iframe { max-width: 100%; height: auto; display: block; margin: 1em 0; }
-.body h2, .body h3, .body h4 { font-weight: 900; line-height: 1.15; margin: 1.4em 0 .5em; }
+.body h2, .body h3, .body h4 { font-weight: 700; line-height: 1.15; margin: 1.4em 0 .5em; }
 .body blockquote { border-left: 3px solid var(--rule); margin: 1em 0; padding: .1em 1em; color: var(--muted); font-style: italic; }
 .body pre, .body code { font-family: var(--mono); font-size: .85em; }
 .body pre { overflow-x: auto; background: var(--select); padding: 10px; }
@@ -332,7 +334,7 @@ dialog {
 }
 dialog::backdrop { background: rgba(0, 0, 0, .55); }
 .dialog-inner { padding: 20px 22px; overflow-y: auto; max-height: 88vh; }
-.dialog-inner h2 { font-weight: 900; text-transform: uppercase; margin: 0 0 12px; font-size: 22px; }
+.dialog-inner h2 { font-weight: 700; text-transform: uppercase; margin: 0 0 12px; font-size: 22px; }
 .feed-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .feed-table td { border-bottom: 1px solid var(--hair); padding: 6px 4px; vertical-align: middle; }
 .feed-table td.grow input { width: 100%; background: transparent; border-color: transparent; }
@@ -368,6 +370,117 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
   .sidebar { border-bottom: 1px solid var(--rule); }
   .list { border-bottom: 1px solid var(--rule); }
   .reader-inner { max-width: none; }
-  .body { font-size: 17px; }
+  .body { font-size: 15px; }
   .masthead { padding-inline: 12px; }
 }
+
+/* ---------- Paper grain ---------- */
+/* A faint fibre texture laid over the whole page. Pure CSS/SVG, no image file to host. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  opacity: var(--grain);
+  mix-blend-mode: var(--grain-blend);
+  background-size: 240px 240px;
+}
+html[data-theme] body::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .28 0 0 0 0 .18 0 0 0 .9 -.15'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+[data-theme='dark'] body::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n' x='0' y='0'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .94 0 0 0 0 .88 0 0 0 0 .74 0 0 0 .9 -.15'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+@media print { body::before { display: none; } }
+
+/* ---------- Reordering ---------- */
+.grip { cursor: grab; color: var(--muted); font-family: var(--mono); user-select: none; padding: 0 4px; }
+.grip:active { cursor: grabbing; }
+.ghead { display: flex; gap: 6px; align-items: center; }
+.feed-table td.nowrap { white-space: nowrap; }
+.feed-table button { padding: 2px 7px; }
+.dragging { opacity: .45; }
+.mgroup { margin-bottom: 6px; }
+
+.folder-dragging .feed-table { display: none; }
+
+/* ---------- Type sets (switched with the Type menu; Teletype is the default) ---------- */
+:root, [data-type='5'] {
+  --display: 'Space Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  --ui: 'Space Grotesk', 'Helvetica Neue', Arial, sans-serif;
+  --body: 'Space Mono', 'Courier New', monospace;
+  --mono: 'Space Mono', 'Courier New', monospace;
+  --hw: 700; --htrack: -.03em; --htransform: none;
+  --body-size: 15.5px; --body-lh: 1.7; --dek-size: 12.5px;
+}
+[data-type='0'] {
+  --display: 'Chivo', 'Helvetica Neue', Arial, sans-serif;
+  --ui: 'Chivo', 'Helvetica Neue', Arial, sans-serif;
+  --body: 'Chivo', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'Courier Prime', 'Courier New', monospace;
+  --hw: 900; --htrack: -.02em; --htransform: none;
+  --body-size: 18px; --body-lh: 1.6; --dek-size: 13.5px;
+}
+[data-type='1'] {
+  --display: 'Playfair Display', Georgia, serif;
+  --ui: 'Source Serif 4', Georgia, serif;
+  --body: 'Source Serif 4', Georgia, serif;
+  --mono: 'IBM Plex Mono', 'Courier New', monospace;
+  --hw: 900; --htrack: -.01em; --htransform: none;
+  --body-size: 18px; --body-lh: 1.6; --dek-size: 13.5px;
+}
+[data-type='2'] {
+  --display: 'Oswald', 'Arial Narrow', sans-serif;
+  --ui: 'Libre Franklin', 'Helvetica Neue', Arial, sans-serif;
+  --body: 'Libre Franklin', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'Courier Prime', 'Courier New', monospace;
+  --hw: 700; --htrack: .01em; --htransform: uppercase;
+  --body-size: 17px; --body-lh: 1.62; --dek-size: 13.5px;
+}
+[data-type='3'] {
+  --display: 'Archivo Black', 'Arial Black', sans-serif;
+  --ui: 'Newsreader', Georgia, serif;
+  --body: 'Newsreader', Georgia, serif;
+  --mono: 'JetBrains Mono', 'Courier New', monospace;
+  --hw: 400; --htrack: -.025em; --htransform: none;
+  --body-size: 18.5px; --body-lh: 1.6; --dek-size: 14px;
+}
+[data-type='4'] {
+  --display: 'DM Serif Display', Georgia, serif;
+  --ui: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  --body: 'Inter', 'Helvetica Neue', Arial, sans-serif;
+  --mono: 'DM Mono', 'Courier New', monospace;
+  --hw: 400; --htrack: -.005em; --htransform: none;
+  --body-size: 17px; --body-lh: 1.65; --dek-size: 13.5px;
+}
+[data-type='6'] {
+  --display: 'Abril Fatface', Georgia, serif;
+  --ui: 'Libre Baskerville', Georgia, serif;
+  --body: 'Libre Baskerville', Georgia, serif;
+  --mono: 'Courier Prime', 'Courier New', monospace;
+  --hw: 400; --htrack: 0; --htransform: none;
+  --body-size: 16.5px; --body-lh: 1.65; --dek-size: 13px;
+}
+
+/* Everything headline-like follows the set's display face; everything else its UI/body face. */
+body { font-family: var(--ui); }
+.title, .list-head h2, .story h3, .reader h1, .dialog-inner h2, .body h2, .body h3, .body h4, .related h5, .folder-row {
+  font-family: var(--display);
+  font-weight: var(--hw);
+  text-transform: var(--htransform);
+  letter-spacing: var(--htrack);
+}
+.list-head h2 { text-transform: uppercase; }
+.dialog-inner h2 { text-transform: uppercase; }
+.folder-row { font-family: var(--ui); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.story:not(.unread) h3 { font-weight: var(--hw); }
+.story .dek { font-family: var(--body); font-size: var(--dek-size); line-height: 1.45; }
+.body { font-family: var(--body); font-size: var(--body-size); line-height: var(--body-lh); }
+.body p.dropcap::first-letter { font-family: var(--display); font-weight: var(--hw); text-transform: none; }
+.nav-row, .feed-row, .mute-row { font-family: var(--ui); }
+.mute-row { font-family: var(--mono); }
+select { font-family: var(--mono); font-size: 13px; }
+@media (max-width: 680px) { .body { font-size: calc(var(--body-size) - 1px); } }
+
+.reader .actions select { max-width: 200px; }

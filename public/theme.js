@@ -90,8 +90,23 @@
     apply();
   }
 
+  // Typeface set: stored per browser, applied before paint like the theme.
+  var TYPES = [
+    ['5', 'Teletype'], ['1', 'Broadsheet'], ['2', 'Wood Type'], ['3', 'Tabloid'],
+    ['4', 'Editorial'], ['6', 'Fashion Didone'], ['0', 'Chivo (original)']
+  ];
+  function getType() {
+    var v = localStorage.getItem('twt-type');
+    return TYPES.some(function (t) { return t[0] === v; }) ? v : '5';
+  }
+  function setType(v) {
+    localStorage.setItem('twt-type', v);
+    document.documentElement.dataset.type = v;
+  }
+  document.documentElement.dataset.type = getType();
+
   apply();
   locate();
   setInterval(apply, 10 * 60 * 1000);
-  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply };
+  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType };
 })();

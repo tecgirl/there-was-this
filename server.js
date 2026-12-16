@@ -79,7 +79,7 @@ export function createApp(db) {
       .prepare(
         `SELECT f.id, f.folder_id, f.title, f.xml_url, f.html_url, f.last_fetched, f.last_error,
                 (SELECT COUNT(*) FROM items i WHERE i.feed_id = f.id AND i.is_read = 0) AS unread
-         FROM feeds f ORDER BY f.title COLLATE NOCASE`
+         FROM feeds f ORDER BY f.position, f.id`
       )
       .all()
       .map((f) => ({
@@ -158,7 +158,7 @@ export function createApp(db) {
       }
       const folderId = req.body?.folderId ? id(req.body.folderId) : null;
       const r = db
-        .prepare('INSERT INTO feeds (folder_id, title, xml_url, html_url, last_fetched) VALUES (?, ?, ?, ?, ?)')
+        .prepare('INSERT INTO feeds (folder_id, title, xml_url, html_url, last_fetched, position) VALUES (?, ?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM feeds))')
         .run(folderId, (req.body?.title || parsed.title || url).trim(), url, parsed.htmlUrl || '', Date.now());
       const feed = db.prepare('SELECT * FROM feeds WHERE id = ?').get(Number(r.lastInsertRowid));
       await refreshFeed(db, feed, RETENTION_DAYS);
@@ -171,7 +171,9 @@ export function createApp(db) {
     if (!f) return res.status(404).json({ error: 'Not found' });
     const title = req.body?.title !== undefined ? String(req.body.title).trim() || f.title : f.title;
     const folderId = req.body?.folderId !== undefined ? (req.body.folderId ? id(req.body.folderId) : null) : f.folder_id;
-    db.prepare('UPDATE feeds SET title = ?, folder_id = ? WHERE id = ?').run(title, folderId, f.id);
+    const moved = folderId !== f.folder_id;
+    db.prepare('UPDATE feeds SET title = ?, folder_id = ?, position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM feeds) ELSE position END WHERE id = ?')
+      .run(title, folderId, moved ? 1 : 0, f.id);
     res.status(204).end();
   });
 
@@ -210,6 +212,23 @@ export function createApp(db) {
     next();
   });
 
+  // Save a new manual order. body: { folders: [folderId...], feeds: { "<folderId>|unfiled": [feedId...] } }
+  app.put('/api/order', (req, res) => {
+    const { folders = [], feeds = {} } = req.body || {};
+    const setFolder = db.prepare('UPDATE folders SET position = ? WHERE id = ?');
+    const setFeed = db.prepare('UPDATE feeds SET position = ? WHERE id = ?');
+    db.exec('BEGIN');
+    try {
+      folders.forEach((fid, i) => setFolder.run(i + 1, id(fid)));
+      for (const list of Object.values(feeds)) list.forEach((fid, i) => setFeed.run(i + 1, id(fid)));
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ error: e.message });
+    }
+    res.status(204).end();
+  });
+
   // ----- OPML import and export -----
 
   app.post('/api/import', (req, res) => {
@@ -226,7 +245,7 @@ export function createApp(db) {
     try {
       const findFolder = db.prepare('SELECT id FROM folders WHERE name = ?');
       const newFolder = db.prepare('INSERT INTO folders (name, position) VALUES (?, (SELECT COALESCE(MAX(position), 0) + 1 FROM folders))');
-      const newFeed = db.prepare('INSERT OR IGNORE INTO feeds (folder_id, title, xml_url, html_url) VALUES (?, ?, ?, ?)');
+      const newFeed = db.prepare('INSERT OR IGNORE INTO feeds (folder_id, title, xml_url, html_url, position) VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM feeds))');
       for (const g of groups) {
         let fid = findFolder.get(g.name)?.id;
         if (!fid) {
@@ -251,7 +270,7 @@ export function createApp(db) {
   app.get('/api/export', (req, res) => {
     const folders = db.prepare('SELECT id, name FROM folders ORDER BY position, name').all().map((f) => ({
       name: f.name,
-      feeds: db.prepare('SELECT title, xml_url, html_url FROM feeds WHERE folder_id = ? ORDER BY title').all(f.id).map((x) => ({
+      feeds: db.prepare('SELECT title, xml_url, html_url FROM feeds WHERE folder_id = ? ORDER BY position, id').all(f.id).map((x) => ({
         title: x.title,
         xml_url: x.xml_url,
         html_url: x.html_url,
