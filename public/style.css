@@ -548,3 +548,39 @@ body.locked .mobbar { display: none !important; }
 
 .hidden-note { padding: 6px 14px; font-family: var(--mono); font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--select); }
 .hidden-note .link-btn { text-decoration: underline dotted; }
+
+/* ---------- Manage feeds on phones: full screen, each feed is a small card ---------- */
+@media (max-width: 680px) {
+  #manage { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; margin: 0; }
+  #manage .dialog-inner { max-height: 100dvh; height: 100dvh; padding: 0 14px 40px; box-sizing: border-box; -webkit-overflow-scrolling: touch; }
+  #manage .dhead { position: sticky; top: 0; z-index: 5; background: var(--paper); padding: 14px 0 8px; margin-bottom: 4px; border-bottom: 2px solid var(--rule); align-items: center !important; }
+  #manage .dhead h2 { margin: 0; font-size: 20px; }
+  #manage input, #manage select { font-size: 16px; min-height: 42px; box-sizing: border-box; }
+  #manage button, #manage .button { min-height: 42px; padding: 6px 12px; }
+  #manage .add-form .row { flex-wrap: wrap; }
+  #manage .add-form .row input { flex: 1 1 100% !important; }
+  #manage .add-form .row select { flex: 1 1 0; min-width: 0; }
+  .drag-hint, #manage .grip { display: none; }
+
+  #manage .ghead { flex-wrap: wrap; position: sticky; top: 58px; z-index: 4; background: var(--paper); padding: 8px 0; }
+  #manage .ghead input { flex: 1 1 100% !important; }
+  #manage .ghead button { flex: 1 1 auto; }
+
+  .feed-table, .feed-table tbody { display: block; width: 100%; }
+  .feed-table tr {
+    display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; padding: 10px 0;
+    grid-template-areas: "title title" "folder folder" "move actions";
+    border-bottom: 1px solid var(--hair);
+  }
+  .feed-table tr.nodrag { display: block; }
+  .feed-table td { display: block; border: 0; padding: 0; min-width: 0; }
+  .feed-table td.grip { display: none; }
+  .feed-table td.grow { grid-area: title; }
+  .feed-table td.grow input { border-color: var(--hair); font-weight: 700; }
+  .feed-table td:nth-child(3) { grid-area: move; display: flex; gap: 6px; }
+  .feed-table td:nth-child(4) { grid-area: folder; }
+  .feed-table td:nth-child(5) { grid-area: actions; display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
+  .feed-table select { max-width: none; width: 100%; }
+  .feed-table td:nth-child(5) a { padding: 10px 4px; }
+}
+@media (max-width: 680px) { .feed-table td:nth-child(3) button { min-width: 48px; } }

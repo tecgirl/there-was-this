@@ -670,7 +670,7 @@
     const groups = data.folders.map((f) => ({ id: f.id, name: f.name, feeds: f.feeds }));
     if (data.unfiled.length) groups.push({ id: null, name: 'Unfiled', feeds: data.unfiled });
     let h = `<div class="dialog-inner">
-      <div style="display:flex;justify-content:space-between;align-items:baseline">
+      <div class="dhead" style="display:flex;justify-content:space-between;align-items:baseline">
         <h2>Manage feeds</h2><button type="button" data-close>Close</button></div>
       <div class="section-label">Add a feed</div>
       <form data-form="addFeed" class="add-form" style="grid-template-columns:1fr">
@@ -685,7 +685,7 @@
         <a class="button" href="/api/export">Export OPML</a>
       </div>
       <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
-        <span>Folders and feeds · drag ⠿ or use the arrows to reorder</span>
+        <span>Folders and feeds · <span class="drag-hint">drag ⠿ or </span>use the arrows to reorder</span>
         <button type="button" data-sort-folders>Sort folders A–Z</button></div>
       <div id="groups">`;
     groups.forEach((g, gi) => {
