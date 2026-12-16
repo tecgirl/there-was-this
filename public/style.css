@@ -8,7 +8,7 @@
   --accent: #b3261e;
   --unread: #b3261e;
   --select: #e4dccb;
-  --grain: .2;
+  --grain: .42;
   --grain-blend: multiply;
   color-scheme: light;
 }
@@ -23,7 +23,7 @@
   --accent: #ff7a6b;
   --unread: #ff7a6b;
   --select: #2a2820;
-  --grain: .05;
+  --grain: .09;
   --grain-blend: screen;
   color-scheme: dark;
 }
@@ -545,3 +545,6 @@ button { -webkit-tap-highlight-color: transparent; }
   body[data-view='menu'] .list, body[data-view='menu'] .reader { display: none; }
 }
 body.locked .mobbar { display: none; }
+
+.hidden-note { padding: 6px 14px; font-family: var(--mono); font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--select); }
+.hidden-note .link-btn { text-decoration: underline dotted; }

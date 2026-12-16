@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchFeed, refreshFeed, refreshAll } from './lib/feeds.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
-import { excerpt, findRelated, isMuted, loadMutes, markMutedRead, readerView } from './lib/items.js';
+import { excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchingMutes, readerView } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -572,7 +572,8 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.set
       .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')} ORDER BY i.published DESC LIMIT 400`)
       .all({ u: uid, ...(scope.params.length ? { p: scope.params[0] } : {}) });
     const mutes = loadMutes(db, uid);
-    res.json({ items: rows.filter((r) => !isMuted(r, mutes)).slice(0, 200).map(itemOut) });
+    const kept = rows.filter((r) => !isMuted(r, mutes));
+    res.json({ items: kept.slice(0, 200).map(itemOut), hidden: rows.length - kept.length });
   });
 
   api.get('/items/:id', (req, res) => {
@@ -643,6 +644,30 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.set
     }
     const r = db.prepare('INSERT INTO mutes (user_id, phrase, whole_word, feed_id, folder_id, created) VALUES (?, ?, ?, ?, ?, ?)').run(uid, phrase, req.body?.wholeWord === false ? 0 : 1, feedId, folderId, Date.now());
     res.status(201).json({ id: Number(r.lastInsertRowid), hidden: markMutedRead(db, uid) });
+  });
+
+  // How much each filter has hidden among the last two weeks of stories from feeds you follow.
+  api.get('/mutes/stats', (req, res) => {
+    const uid = req.user.id;
+    const DAYS = 14;
+    const mutes = loadMutes(db, uid);
+    const perMute = Object.fromEntries(mutes.map((m) => [m.id, 0]));
+    let total = 0;
+    if (mutes.length) {
+      const rows = db
+        .prepare(
+          `SELECT i.id, i.feed_id, sub.folder_id, i.title, i.author, i.summary
+           FROM items i JOIN subscriptions sub ON sub.feed_id = i.feed_id AND sub.user_id = ?
+           WHERE i.published >= ? ORDER BY i.published DESC LIMIT 8000`
+        )
+        .all(uid, Date.now() - DAYS * 864e5);
+      for (const r of rows) {
+        const hit = matchingMutes(r, mutes);
+        if (hit.length) total++;
+        for (const m of hit) perMute[m.id]++;
+      }
+    }
+    res.json({ days: DAYS, total, perMute });
   });
 
   api.delete('/mutes/:id', (req, res) => {

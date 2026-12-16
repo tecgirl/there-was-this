@@ -5,6 +5,8 @@
   let data = null; // { totals, folders, unfiled, mutes }
   let scope = 'all'; // all | unread | starred | feed:<id> | folder:<id>
   let items = [];
+  let hiddenHere = 0;
+  let muteStats = null; // { days, total, perMute } for the filters list
   let selectedId = null;
   let readerToken = 0;
   const collapsed = new Set(JSON.parse(localStorage.getItem('twt-collapsed') || '[]'));
@@ -118,6 +120,28 @@
 
   const allFeeds = () => data.folders.flatMap((f) => f.feeds).concat(data.unfiled);
 
+  // How many recent stories each filter has hidden. Fetched only when the list or dialog is showing.
+  let statsAt = 0;
+  let statsLoading = false;
+  function ensureMuteStats() {
+    if (statsLoading || !data?.mutes?.length) return;
+    if (muteStats && Date.now() - statsAt < 60000) return;
+    statsLoading = true;
+    api('/mutes/stats')
+      .then((r) => { muteStats = r; statsAt = Date.now(); })
+      .catch(() => {})
+      .finally(() => {
+        statsLoading = false;
+        if (muteStats) {
+          if (localStorage.getItem('twt-mutes-open') === '1') renderSidebar();
+          if ($('#mutesDlg')?.open) renderMutes($('#mutesDlg [name=scope]')?.value || '');
+        }
+      });
+  }
+  const resetMuteStats = () => { muteStats = null; statsAt = 0; };
+  const hidCount = (m) => (muteStats && muteStats.perMute[m.id] != null ? muteStats.perMute[m.id] : null);
+  const hidText = (m) => { const n = hidCount(m); return n == null ? '' : n === 0 ? ' · nothing hidden yet' : ` · hid ${n}`; };
+
   function muteScopeLabel(m) {
     if (m.folderId) {
       const f = data.folders.find((x) => x.id === m.folderId);
@@ -142,6 +166,7 @@
         if (!rm) return;
         try {
           await api(`/mutes/${rm.dataset.unmute}`, { method: 'DELETE' });
+          resetMuteStats();
           await loadFeeds();
           await loadItems();
           renderMutes();
@@ -157,6 +182,7 @@
         if (kind === 'feed') body.feedId = Number(id);
         try {
           await api('/mutes', { method: 'POST', body });
+          resetMuteStats();
           toast(`Muted “${phrase}”.`);
           await loadFeeds();
           await loadItems();
@@ -173,7 +199,7 @@
     const dlg = $('#mutesDlg');
     const folders = data.folders.map((f) => `<option value="folder:${f.id}">${esc(f.name)}</option>`).join('');
     const feeds = allFeeds().slice().sort((x, y) => x.title.localeCompare(y.title)).map((f) => `<option value="feed:${f.id}">${esc(f.title)}</option>`).join('');
-    const rows = data.mutes.map((m) => `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}</span>
+    const rows = data.mutes.map((m) => `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}${hidText(m)}</span>
       <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`).join('');
     dlg.innerHTML = `<div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Mute filters</h2><button type="button" data-close>Close</button></div>
@@ -192,9 +218,11 @@
         <button type="submit">Add mute filter</button>
       </form>
       <div class="section-label">Your mute filters</div>
+      ${muteStats && data.mutes.length ? `<p class="hint">${muteStats.total === 0 ? 'Nothing recent matches your filters.' : `Your filters hid ${muteStats.total} ${muteStats.total === 1 ? 'story' : 'stories'} in the last ${muteStats.days} days.`}</p>` : ''}
       ${rows || '<div class="mute-row" style="color:var(--muted)">None yet.</div>'}
     </div>`;
     if (keepScope) dlg.querySelector('[name=scope]').value = keepScope;
+    ensureMuteStats();
   }
 
   // ---------- admin ----------
@@ -369,9 +397,10 @@
         h += `<div class="mute-row" style="color:var(--muted)">None yet. Use “+ Add”, or “Mute…” in the reader.</div>`;
       }
       for (const m of data.mutes) {
-        h += `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}</span>
+        h += `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}${hidText(m)}</span>
           <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`;
       }
+      ensureMuteStats();
     }
 
     const options = [`<option value="">Unfiled</option>`]
@@ -389,6 +418,9 @@
 
   function renderList() {
     let h = `<div class="list-head"><h2>${esc(scopeName())}</h2><button id="markAll" type="button">Mark all read</button></div>`;
+    if (hiddenHere > 0) {
+      h += `<div class="hidden-note"><button type="button" class="link-btn" data-open-mutes>${hiddenHere} ${hiddenHere === 1 ? 'story' : 'stories'} hidden by your mute filters</button></div>`;
+    }
     if (!items.length) {
       h += `<div class="empty">Nothing here yet. Try another folder, or press Refresh.</div>`;
     }
@@ -410,6 +442,7 @@
   async function loadItems() {
     const r = await api(`/items?scope=${encodeURIComponent(scope)}`);
     items = r.items;
+    hiddenHere = r.hidden || 0;
     renderList();
   }
 
@@ -587,6 +620,7 @@
     };
     try {
       const r = await api('/mutes', { method: 'POST', body });
+      resetMuteStats();
       toast(`Muted “${phrase}”. Matching stories are hidden from every list.`);
       await loadFeeds();
       await loadItems();
@@ -949,6 +983,7 @@
       if (unmute) {
         try {
           await api(`/mutes/${unmute.dataset.unmute}`, { method: 'DELETE' });
+          resetMuteStats();
           toast('Filter removed. Stories it already hid stay marked read.');
           await loadFeeds();
           await loadItems();
@@ -974,6 +1009,7 @@
     });
 
     $('#list').addEventListener('click', (e) => {
+      if (e.target.closest('[data-open-mutes]')) return openMutes();
       const star = e.target.closest('[data-star]');
       if (star) {
         e.stopPropagation();

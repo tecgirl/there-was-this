@@ -301,3 +301,30 @@ test('admin can open, close or set an invitation code for sign-ups', async () =>
   assert.equal((await join('late4')).status, 201);
   assert.equal((await boss.call('PUT', '/admin/signup', { mode: 'nonsense' })).status, 400);
 });
+
+test('mute stats and the hidden count show that filters are working', async () => {
+  const u = client();
+  await u.call('POST', '/auth/signup', { username: 'erin', password: 'erinspassword' });
+  const news = (await u.call('POST', '/folders', { name: 'News' })).body.id;
+  await u.call('POST', '/feeds', { url: FEED_A, folderId: news });
+  await u.call('POST', '/feeds', { url: FEED_B });
+
+  assert.equal((await u.call('GET', '/items?scope=all')).body.hidden, 0);
+  assert.deepEqual((await u.call('GET', '/mutes/stats')).body.perMute, {});
+
+  const storm = (await u.call('POST', '/mutes', { phrase: 'storm' })).body.id;      // 2 stories (one per feed)
+  const cat = (await u.call('POST', '/mutes', { phrase: 'cat', folderId: news })).body.id; // 1 story, News only
+  const none = (await u.call('POST', '/mutes', { phrase: 'zzzyyyxxx' })).body.id;
+  const stats = (await u.call('GET', '/mutes/stats')).body;
+  assert.equal(stats.perMute[storm], 2);
+  assert.equal(stats.perMute[cat], 1);
+  assert.equal(stats.perMute[none], 0);
+  assert.equal(stats.total, 3);
+
+  const all = (await u.call('GET', '/items?scope=all')).body;
+  assert.equal(all.hidden, 3);
+  assert.equal(all.items.length, 1);
+  assert.equal((await u.call('GET', `/items?scope=folder:${news}`)).body.hidden, 2, 'hidden count follows the current view');
+
+  assert.equal((await client().call('GET', '/mutes/stats')).status, 401);
+});
