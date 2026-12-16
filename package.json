@@ -1,6 +1,6 @@
 {
   "name": "therewasthis",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "A self-hosted RSS reader with a newspaper look, mute filters, reader view and related stories.",
   "private": true,
   "type": "module",

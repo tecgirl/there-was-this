@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchFeed, refreshFeed, refreshAll } from './lib/feeds.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
-import { excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchingMutes, readerView } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchingMutes, readerView } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -287,9 +287,9 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
   const itemOut = (r) => ({
     id: r.id,
     feedId: r.sub_id,
-    feedTitle: r.feed_title,
-    title: r.title,
-    author: r.author || '',
+    feedTitle: decodeEntities(r.feed_title),
+    title: decodeEntities(r.title),
+    author: decodeEntities(r.author || ''),
     url: r.url,
     excerpt: excerpt(r.summary),
     published: r.published,
