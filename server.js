@@ -591,8 +591,15 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       const all = db
         .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
         .all({ u: uid });
-      const found = all.filter((r) => matchesQuery(r, q) && !isMuted(r, mutes));
-      return res.json({ items: found.slice(0, 200).map(itemOut), hidden: 0 });
+      // Muted stories are included, tagged with the keyword(s) that hide them elsewhere.
+      const found = all.filter((r) => matchesQuery(r, q));
+      return res.json({
+        items: found.slice(0, 200).map((r) => {
+          const by = [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))];
+          return by.length ? { ...itemOut(r), mutedBy: by } : itemOut(r);
+        }),
+        hidden: 0,
+      });
     }
     const scope = scopeSql(req.query.scope);
     const rows = db

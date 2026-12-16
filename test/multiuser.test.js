@@ -364,7 +364,10 @@ test('search, muted-by keywords and the version number', async () => {
   assert.ok(muted.length > 0);
   assert.ok(muted.every((i) => i.mutedBy.includes('storm')), 'each muted story says which keyword hid it');
   const found = (await u.call('GET', `/items?scope=${encodeURIComponent('search:storm')}`)).body.items;
-  assert.equal(found.length, 0, 'search does not surface muted stories');
+  assert.ok(found.length > 0, 'search includes muted stories');
+  assert.ok(found.every((i) => i.mutedBy?.includes('storm')), 'and tags them with the keyword');
+  const plain = (await u.call('GET', `/items?scope=${encodeURIComponent('search:' + word)}`)).body.items.find((i) => !/storm/i.test(i.title));
+  if (plain) assert.equal(plain.mutedBy, undefined, 'unmuted results carry no tag');
 
   // another person's search never sees your feeds
   const v = client();
