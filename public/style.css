@@ -599,3 +599,10 @@ body.locked .mobbar { display: none !important; }
 .story .meta > span:nth-child(2) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .story .meta .spacer { flex: 1 1 auto; }
 .story .meta .star { flex: none; padding: 0 2px; }
+
+/* v2.2.4: the story list never scrolls sideways (iPad Safari did in Muted, where stories with long
+   unbroken words or links show up). Long words wrap instead of pushing the column wider. */
+.list { overflow-x: hidden; overscroll-behavior-x: none; }
+.list > *, .story, .hidden-note { min-width: 0; max-width: 100%; }
+.story h3, .story .dek, .hidden-note, .muted-by { overflow-wrap: anywhere; }
+.muted-by { white-space: normal; }
