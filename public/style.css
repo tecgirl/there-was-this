@@ -506,3 +506,24 @@ body.locked .masthead, body.locked .layout { visibility: hidden; }
 .admin-table td:last-child { text-align: right; white-space: nowrap; }
 .admin-note:not(:empty) { border: 1px solid var(--accent); padding: .6rem .8rem; }
 .admin-note code { font-family: var(--mono); user-select: all; }
+
+.account-form select { font: 1rem var(--ui); padding: .55rem .6rem; border: 1px solid var(--ink); background: var(--paper); color: var(--ink); max-width: 100%; }
+.account-form label.check { display: flex; gap: .5rem; align-items: center; text-transform: none; letter-spacing: 0; font-family: var(--ui); font-size: .95rem; }
+.mute-form { max-width: 28rem; }
+.mute-row [data-open-mutes] { width: 100%; }
+
+/* ---------- Reading size (A- / A+) ---------- */
+.size-ctl { display: inline-flex; gap: 0; }
+.size-ctl button { padding-inline: .7em; }
+.size-ctl button + button { margin-left: -1px; }
+html .story h3 { font-size: calc(17px * var(--ts, 1)); }
+html .story .dek { font-size: calc(var(--dek-size) * var(--ts, 1)); }
+html .story .meta { font-size: calc(11.5px * var(--ts, 1)); }
+html .reader h1 { font-size: calc(clamp(30px, 4vw, 48px) * var(--ts, 1)); }
+html .reader .byline { font-size: calc(13px * var(--ts, 1)); }
+html .body { font-size: calc(var(--body-size) * var(--ts, 1)); }
+html .related h5 { font-size: calc(15px * var(--ts, 1)); }
+html .related span { font-size: calc(12px * var(--ts, 1)); }
+@media (max-width: 680px) { html .body { font-size: calc((var(--body-size) - 1px) * var(--ts, 1)); } }
+
+button { -webkit-tap-highlight-color: transparent; }

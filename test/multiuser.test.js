@@ -231,3 +231,36 @@ test('admin can manage accounts but ordinary users cannot', async () => {
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'cat'").get().n, 0);
   assert.equal((await boss.call('GET', '/admin/users')).body.users.some((u) => u.id === annRow.id), true);
 });
+
+test('mutes can be scoped to a folder, and follow feeds moved in or out of it', async () => {
+  const u = client();
+  await u.call('POST', '/auth/signup', { username: 'dana', password: 'danaspassword' });
+  const news = (await u.call('POST', '/folders', { name: 'News' })).body.id;
+  const fun = (await u.call('POST', '/folders', { name: 'Fun' })).body.id;
+  const wire = (await u.call('POST', '/feeds', { url: FEED_A, folderId: news })).body.id;
+  const other = (await u.call('POST', '/feeds', { url: FEED_B, folderId: fun })).body.id;
+
+  // "storm" appears in both feeds; mute it only inside News.
+  const r = await u.call('POST', '/mutes', { phrase: 'storm', folderId: news });
+  assert.equal(r.status, 201);
+  const titles = async () => (await u.call('GET', '/items?scope=all')).body.items.map((i) => i.title);
+  let t = await titles();
+  assert.equal(t.some((x) => x.startsWith('Storm')), false, 'muted in News');
+  assert.equal(t.some((x) => x.startsWith('Coastal city storm')), true, 'still shown in Fun');
+  assert.equal((await u.call('GET', '/feeds')).body.mutes[0].folderId, news);
+
+  // Another person's folder id is refused
+  assert.equal((await bob.call('POST', '/mutes', { phrase: 'storm', folderId: news })).status === 201, false);
+
+  // Moving the other feed into News brings it under the mute; moving Wire out frees it.
+  await u.call('PATCH', `/feeds/${other}`, { folderId: news });
+  t = await titles();
+  assert.equal(t.some((x) => x.startsWith('Coastal city storm')), false);
+  await u.call('PATCH', `/feeds/${wire}`, { folderId: fun });
+  t = await titles();
+  assert.equal(t.some((x) => x.startsWith('Storm')), true, 'Wire left News so it is no longer muted');
+
+  // Deleting the folder removes its mute filters
+  await u.call('DELETE', `/folders/${news}`);
+  assert.equal((await u.call('GET', '/feeds')).body.mutes.length, 0);
+});

@@ -276,7 +276,7 @@ export function createApp(db) {
     starred: !!r.starred,
   });
 
-  const SELECT_ITEM = `SELECT i.id, i.feed_id, sub.id AS sub_id, COALESCE(sub.title, f.title) AS feed_title,
+  const SELECT_ITEM = `SELECT i.id, i.feed_id, sub.folder_id, sub.id AS sub_id, COALESCE(sub.title, f.title) AS feed_title,
     i.title, i.author, i.url, i.summary, i.published, COALESCE(s.is_read, 0) AS is_read, COALESCE(s.starred, 0) AS starred`;
 
   // The story, only if this person follows its feed or has starred it.
@@ -331,12 +331,12 @@ export function createApp(db) {
       unfiled: feeds.filter((f) => f.folderId == null),
       mutes: db
         .prepare(
-          `SELECT m.id, m.phrase, m.whole_word, sub.id AS sub_id FROM mutes m
+          `SELECT m.id, m.phrase, m.whole_word, m.folder_id, sub.id AS sub_id FROM mutes m
            LEFT JOIN subscriptions sub ON sub.feed_id = m.feed_id AND sub.user_id = m.user_id
            WHERE m.user_id = ? ORDER BY m.phrase`
         )
         .all(uid)
-        .map((m) => ({ id: m.id, phrase: m.phrase, wholeWord: !!m.whole_word, feedId: m.sub_id })),
+        .map((m) => ({ id: m.id, phrase: m.phrase, wholeWord: !!m.whole_word, feedId: m.sub_id, folderId: m.folder_id })),
     });
   });
   let lastAutoRefresh = Date.now();
@@ -430,6 +430,7 @@ export function createApp(db) {
          position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM subscriptions WHERE user_id = ?) ELSE position END
        WHERE id = ?`
     ).run(title, folderId, moved ? 1 : 0, uid, sub.id);
+    if (moved) markMutedRead(db, uid);
     res.status(204).end();
   });
 
@@ -610,12 +611,16 @@ export function createApp(db) {
     if (phrase.length < 2) return res.status(400).json({ error: 'Enter at least two characters' });
     if (db.prepare('SELECT COUNT(*) AS n FROM mutes WHERE user_id = ?').get(uid).n >= MAX_MUTES) return res.status(403).json({ error: 'That is the most mute filters allowed' });
     let feedId = null;
-    if (req.body?.feedId) {
+    let folderId = null;
+    if (req.body?.folderId) {
+      folderId = num(req.body.folderId);
+      if (!ownsFolder(uid, folderId)) return res.status(400).json({ error: 'Unknown folder' });
+    } else if (req.body?.feedId) {
       const sub = ownsSub(uid, num(req.body.feedId));
       if (!sub) return res.status(400).json({ error: 'Unknown feed' });
       feedId = sub.feed_id;
     }
-    const r = db.prepare('INSERT INTO mutes (user_id, phrase, whole_word, feed_id, created) VALUES (?, ?, ?, ?, ?)').run(uid, phrase, req.body?.wholeWord === false ? 0 : 1, feedId, Date.now());
+    const r = db.prepare('INSERT INTO mutes (user_id, phrase, whole_word, feed_id, folder_id, created) VALUES (?, ?, ?, ?, ?, ?)').run(uid, phrase, req.body?.wholeWord === false ? 0 : 1, feedId, folderId, Date.now());
     res.status(201).json({ id: Number(r.lastInsertRowid), hidden: markMutedRead(db, uid) });
   });
 

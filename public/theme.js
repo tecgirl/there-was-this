@@ -116,8 +116,25 @@
   }
   document.documentElement.dataset.type = getType();
 
+  // Reading size: scales story headlines and the article. Stored per browser, applied before paint.
+  var SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
+  function getSizeIndex() {
+    var i = parseInt(localStorage.getItem('twt-size'), 10);
+    return i >= 0 && i < SIZES.length ? i : 1;
+  }
+  function applySize() {
+    document.documentElement.style.setProperty('--ts', String(SIZES[getSizeIndex()]));
+  }
+  function stepSize(delta) {
+    var i = Math.max(0, Math.min(SIZES.length - 1, getSizeIndex() + delta));
+    localStorage.setItem('twt-size', String(i));
+    applySize();
+    return i;
+  }
+  applySize();
+
   apply();
   if (getPref() === 'sun') locate(false);
   setInterval(apply, 10 * 60 * 1000);
-  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType };
+  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType, stepSize: stepSize, getSizeIndex: getSizeIndex, sizeCount: SIZES.length };
 })();

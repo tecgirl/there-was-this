@@ -114,6 +114,89 @@
     dlg.showModal();
   }
 
+  // ---------- mute filters dialog ----------
+
+  const allFeeds = () => data.folders.flatMap((f) => f.feeds).concat(data.unfiled);
+
+  function muteScopeLabel(m) {
+    if (m.folderId) {
+      const f = data.folders.find((x) => x.id === m.folderId);
+      return f ? ` · in ${esc(f.name)}` : '';
+    }
+    if (m.feedId) {
+      const f = allFeeds().find((x) => x.id === m.feedId);
+      return f ? ` · ${esc(f.title)}` : '';
+    }
+    return '';
+  }
+
+  function openMutes() {
+    let dlg = $('#mutesDlg');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'mutesDlg';
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', async (e) => {
+        if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close();
+        const rm = e.target.closest('[data-unmute]');
+        if (!rm) return;
+        try {
+          await api(`/mutes/${rm.dataset.unmute}`, { method: 'DELETE' });
+          await loadFeeds();
+          await loadItems();
+          renderMutes();
+        } catch (err) { toast(err.message); }
+      });
+      dlg.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const phrase = f.phrase.value.trim();
+        const [kind, id] = f.scope.value.split(':');
+        const body = { phrase, wholeWord: f.wholeWord.checked };
+        if (kind === 'folder') body.folderId = Number(id);
+        if (kind === 'feed') body.feedId = Number(id);
+        try {
+          await api('/mutes', { method: 'POST', body });
+          toast(`Muted “${phrase}”.`);
+          await loadFeeds();
+          await loadItems();
+          renderMutes(f.scope.value);
+        } catch (err) { toast(err.message); }
+      });
+    }
+    renderMutes();
+    dlg.showModal();
+    dlg.querySelector('[name=phrase]')?.focus();
+  }
+
+  function renderMutes(keepScope = '') {
+    const dlg = $('#mutesDlg');
+    const folders = data.folders.map((f) => `<option value="folder:${f.id}">${esc(f.name)}</option>`).join('');
+    const feeds = allFeeds().slice().sort((x, y) => x.title.localeCompare(y.title)).map((f) => `<option value="feed:${f.id}">${esc(f.title)}</option>`).join('');
+    const rows = data.mutes.map((m) => `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}</span>
+      <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`).join('');
+    dlg.innerHTML = `<div class="dialog-inner">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Mute filters</h2><button type="button" data-close>Close</button></div>
+      <p>Stories with a muted word or phrase in the title, author or summary are hidden and marked read.</p>
+      <div class="section-label">Add a mute filter</div>
+      <form class="account-form mute-form">
+        <label>Word or phrase<input name="phrase" required minlength="2" maxlength="100" autocomplete="off" placeholder="for example: celebrity gossip"></label>
+        <label>Where
+          <select name="scope">
+            <option value="all">All feeds</option>
+            ${folders ? `<optgroup label="A folder">${folders}</optgroup>` : ''}
+            ${feeds ? `<optgroup label="One feed">${feeds}</optgroup>` : ''}
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="wholeWord" checked> Whole word only (so “AI” doesn’t match “said”)</label>
+        <button type="submit">Add mute filter</button>
+      </form>
+      <div class="section-label">Your mute filters</div>
+      ${rows || '<div class="mute-row" style="color:var(--muted)">None yet.</div>'}
+    </div>`;
+    if (keepScope) dlg.querySelector('[name=scope]').value = keepScope;
+  }
+
   // ---------- admin ----------
 
   async function openAdmin() {
@@ -258,13 +341,13 @@
 
     h += `<div class="section-label">Mute filters</div>`;
     if (!data.mutes.length) {
-      h += `<div class="mute-row" style="color:var(--muted)">None yet. Use “Mute…” in the reader.</div>`;
+      h += `<div class="mute-row" style="color:var(--muted)">None yet. Add one below, or use “Mute…” in the reader.</div>`;
     }
     for (const m of data.mutes) {
-      const feed = m.feedId ? data.folders.flatMap((x) => x.feeds).concat(data.unfiled).find((x) => x.id === m.feedId) : null;
-      h += `<div class="mute-row"><span>“${esc(m.phrase)}”${feed ? ` · ${esc(feed.title)}` : ''}${m.wholeWord ? '' : ' · any part of a word'}</span>
+      h += `<div class="mute-row"><span>“${esc(m.phrase)}”${muteScopeLabel(m)}${m.wholeWord ? '' : ' · any part of a word'}</span>
         <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`;
     }
+    h += `<div class="mute-row"><button type="button" data-open-mutes>+ Add a mute filter</button></div>`;
 
     const options = [`<option value="">Unfiled</option>`]
       .concat(data.folders.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`))
@@ -759,6 +842,15 @@
     });
     themeLabel();
 
+    const syncSize = () => {
+      const i = window.TWT_THEME.getSizeIndex();
+      $('#sizeDown').disabled = i === 0;
+      $('#sizeUp').disabled = i === window.TWT_THEME.sizeCount - 1;
+    };
+    $('#sizeDown').addEventListener('click', () => { window.TWT_THEME.stepSize(-1); syncSize(); });
+    $('#sizeUp').addEventListener('click', () => { window.TWT_THEME.stepSize(1); syncSize(); });
+    syncSize();
+
     const sel = $('#typeSel');
     sel.innerHTML = typeOptions();
     sel.value = window.TWT_THEME.getType();
@@ -779,6 +871,7 @@
       }
       const folderName = t.closest('[data-folder]');
       if (folderName && folderName.dataset.folder !== 'unfiled') return setScope('folder:' + folderName.dataset.folder);
+      if (t.closest('[data-open-mutes]')) return openMutes();
       const unmute = t.closest('[data-unmute]');
       if (unmute) {
         try {
