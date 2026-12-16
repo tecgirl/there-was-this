@@ -101,3 +101,12 @@ test('an entity bomb is still refused', () => {
   try { out = parseFeed(xml); } catch { out = 'refused'; }
   assert.ok(out === 'refused' || !String(out.items?.[0]?.title || '').length || String(out.items[0].title).length < 5_000_001);
 });
+
+test('a media:title next to the real title does not blank the headline', () => {
+  const xml = `<?xml version="1.0"?><rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><title>C</title>
+    <item><title>Real headline</title><link>https://e.com/1</link><guid>1</guid><media:title></media:title><media:content url="https://e.com/i.jpg"><media:title>Photo caption</media:title></media:content></item>
+    <item><media:title></media:title><title>Headline after an empty one</title><link>https://e.com/2</link><guid>2</guid></item></channel></rss>`;
+  const f = parseFeed(xml);
+  assert.equal(f.items[0].title, 'Real headline');
+  assert.equal(f.items[1].title, 'Headline after an empty one');
+});
