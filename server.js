@@ -19,6 +19,8 @@ const MAX_USERS = Number(process.env.MAX_USERS || 200);
 const MAX_FEEDS = Number(process.env.MAX_FEEDS_PER_USER || 1000);
 const MAX_MUTES = 200;
 const CRON_TOKEN = process.env.CRON_TOKEN || '';
+const ADMINS = new Set((process.env.ADMIN_USERS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean));
+const isAdminName = (n) => ADMINS.has(String(n).toLowerCase());
 const TRUST_PROXY = process.env.TRUST_PROXY ?? '1';
 
 const DUMMY_HASH = await hashPassword('not-a-real-password'); // keeps unknown-user logins as slow as real ones
@@ -109,7 +111,7 @@ export function createApp(db) {
   api.get('/auth/me', (req, res) => {
     const user = userForToken(db, parseCookies(req.headers.cookie)[COOKIE]);
     if (!user) return res.status(401).json({ error: 'Not signed in' });
-    res.json({ user });
+    res.json({ user: { ...user, isAdmin: isAdminName(user.username) } });
   });
 
   const validUsername = (u) => /^[A-Za-z0-9_.-]{3,32}$/.test(u);
@@ -160,7 +162,7 @@ export function createApp(db) {
   api.use((req, res, next) => {
     const user = userForToken(db, parseCookies(req.headers.cookie)[COOKIE]);
     if (!user) return res.status(401).json({ error: 'Not signed in' });
-    req.user = user;
+    req.user = { ...user, isAdmin: isAdminName(user.username) };
     next();
   });
 
@@ -196,6 +198,48 @@ export function createApp(db) {
       WHERE id NOT IN (SELECT feed_id FROM subscriptions)
         AND id NOT IN (SELECT i.feed_id FROM items i JOIN item_state s ON s.item_id = i.id WHERE s.starred = 1)`);
   }
+
+  // ----- Admin (only usernames listed in ADMIN_USERS) -----
+  // Admins manage accounts. They never see anyone's feeds, folders or reading.
+
+  const requireAdmin = (req, res, next) => (req.user.isAdmin ? next() : res.status(404).json({ error: 'Not found' }));
+
+  api.get('/admin/users', requireAdmin, (req, res) => {
+    const users = db
+      .prepare(
+        `SELECT u.id, u.username, u.created, (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires > ?) AS sessions
+         FROM users u ORDER BY u.created`
+      )
+      .all(Date.now())
+      .map((u) => ({ id: u.id, username: u.username, created: u.created, signedIn: u.sessions > 0, admin: isAdminName(u.username), you: u.id === req.user.id }));
+    res.json({ users, total: users.length, max: MAX_USERS, signup: signupMode() });
+  });
+
+  // Sets a new random password and returns it once, to pass on to the person. Signs them out everywhere.
+  api.post(
+    '/admin/users/:id/password',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const id = num(req.params.id);
+      if (!db.prepare('SELECT 1 FROM users WHERE id = ?').get(id)) return res.status(404).json({ error: 'Not found' });
+      if (id === req.user.id) return res.status(400).json({ error: 'Use Change password on your own account' });
+      const temp = crypto.randomBytes(9).toString('base64url');
+      db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(await hashPassword(temp), id);
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+      res.json({ password: temp });
+    })
+  );
+
+  api.delete('/admin/users/:id', requireAdmin, (req, res) => {
+    const id = num(req.params.id);
+    if (id === req.user.id) return res.status(400).json({ error: 'Use Delete account on your own account' });
+    const target = db.prepare('SELECT username FROM users WHERE id = ?').get(id);
+    if (!target) return res.status(204).end();
+    if (isAdminName(target.username)) return res.status(400).json({ error: 'Other admins cannot be removed here' });
+    db.prepare('DELETE FROM users WHERE id = ?').run(id);
+    dropOrphanFeeds();
+    res.status(204).end();
+  });
 
   // ----- Helpers scoped to the signed-in person -----
 
@@ -273,7 +317,7 @@ export function createApp(db) {
     }
 
     res.json({
-      user: { username: req.user.username },
+      user: { username: req.user.username, isAdmin: req.user.isAdmin },
       totals: {
         unread: feeds.reduce((n, f) => n + f.unread, 0),
         starred: db.prepare('SELECT COUNT(*) AS n FROM item_state WHERE user_id = ? AND starred = 1').get(uid).n,

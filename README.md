@@ -33,6 +33,7 @@ Set these as environment variables if you need to change the defaults.
 | `DATA_DIR` | Where the database is stored (default `./data`) |
 | `SIGNUP_CODE` | Require a code to create an account |
 | `SIGNUPS_CLOSED` | Set to `1` to stop new accounts |
+| `ADMIN_USERS` | Comma-separated usernames that get the Admin screen |
 
 More options are available in the source for refresh timing, limits and proxy setup.
 

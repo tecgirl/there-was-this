@@ -1,6 +1,7 @@
 // End-to-end: two people share a server but never see each other's library.
 process.env.ALLOW_PRIVATE_FETCH = '1'; // the test feeds live on 127.0.0.1
 process.env.MAX_FEEDS_PER_USER = '1000';
+process.env.ADMIN_USERS = 'boss';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -196,4 +197,37 @@ test('login is rate limited', async () => {
   let last = 0;
   for (let i = 0; i < 12; i++) last = (await c.call('POST', '/auth/login', { username: 'ann', password: 'bad-password-' + i })).status;
   assert.equal(last, 429);
+});
+
+test('admin can manage accounts but ordinary users cannot', async () => {
+  const boss = client();
+  assert.equal((await boss.call('POST', '/auth/signup', { username: 'boss', password: 'bosspassword' })).status, 201);
+  const cat = client();
+  await cat.call('POST', '/auth/signup', { username: 'cat', password: 'catspassword' });
+  await cat.call('POST', '/feeds', { url: FEED_B });
+
+  assert.equal((await boss.call('GET', '/auth/me')).body.user.isAdmin, true);
+  assert.equal((await cat.call('GET', '/auth/me')).body.user.isAdmin, false);
+  assert.equal((await cat.call('GET', '/admin/users')).status, 404);
+  assert.equal((await cat.call('DELETE', '/admin/users/1')).status, 404);
+  assert.equal((await client().call('GET', '/admin/users')).status, 401);
+
+  const list = (await boss.call('GET', '/admin/users')).body;
+  assert.ok(list.users.some((u) => u.username === 'cat'));
+  assert.equal(JSON.stringify(list).includes('127.0.0.1'), false, 'no feed data in the admin list');
+  const catRow = list.users.find((u) => u.username === 'cat');
+  const annRow = list.users.find((u) => u.username === 'ann');
+
+  const reset = await boss.call('POST', `/admin/users/${catRow.id}/password`, {});
+  assert.equal(reset.status, 200);
+  assert.ok(reset.body.password.length >= 10);
+  assert.equal((await cat.call('GET', '/feeds')).status, 401, 'signed out everywhere');
+  const back = client();
+  assert.equal((await back.call('POST', '/auth/login', { username: 'cat', password: reset.body.password })).status, 200);
+
+  assert.equal((await boss.call('DELETE', `/admin/users/${list.users.find((u) => u.you).id}`)).status, 400, 'cannot delete yourself');
+  assert.equal((await boss.call('DELETE', `/admin/users/${catRow.id}`)).status, 204);
+  assert.equal((await back.call('GET', '/feeds')).status, 401);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM users WHERE username = 'cat'").get().n, 0);
+  assert.equal((await boss.call('GET', '/admin/users')).body.users.some((u) => u.id === annRow.id), true);
 });

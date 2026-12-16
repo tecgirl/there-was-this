@@ -73,6 +73,7 @@
       document.body.appendChild(dlg);
       dlg.addEventListener('click', async (e) => {
         if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close();
+        if (e.target.closest('#openAdmin')) { dlg.close(); return openAdmin(); }
         if (e.target.closest('#signOut')) {
           await api('/auth/logout', { method: 'POST' }).catch(() => {});
           location.reload();
@@ -99,7 +100,7 @@
     dlg.innerHTML = `<div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Account</h2><button type="button" data-close>Close</button></div>
         <p>Signed in as <strong>${esc(data?.user?.username || '')}</strong>.</p>
-        <p><button type="button" id="signOut">Sign out</button></p>
+        <p><button type="button" id="signOut">Sign out</button>${data?.user?.isAdmin ? ' <button type="button" id="openAdmin">Admin</button>' : ''}</p>
         <div class="section-label">Change password</div>
         <form class="account-form">
           <label>Current password<input name="current" type="password" autocomplete="current-password" required></label>
@@ -111,6 +112,51 @@
         <p><button type="button" id="deleteAccount" class="danger">Delete my account</button></p>
       </div>`;
     dlg.showModal();
+  }
+
+  // ---------- admin ----------
+
+  async function openAdmin() {
+    let dlg = $('#adminDlg');
+    if (!dlg) {
+      dlg = document.createElement('dialog');
+      dlg.id = 'adminDlg';
+      document.body.appendChild(dlg);
+      dlg.addEventListener('click', async (e) => {
+        if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close();
+        const reset = e.target.closest('[data-reset]');
+        const del = e.target.closest('[data-del]');
+        try {
+          if (reset) {
+            if (!confirm(`Set a new temporary password for ${reset.dataset.name}? They will be signed out everywhere.`)) return;
+            const r = await api(`/admin/users/${reset.dataset.reset}/password`, { method: 'POST', body: {} });
+            $('#adminNote').innerHTML = `New password for <strong>${esc(reset.dataset.name)}</strong>: <code>${esc(r.password)}</code><br>Shown once. Pass it on and ask them to change it from Account.`;
+          } else if (del) {
+            if (!confirm(`Delete ${del.dataset.name} and all of their data? This cannot be undone.`)) return;
+            await api(`/admin/users/${del.dataset.del}`, { method: 'DELETE' });
+            await renderAdmin();
+          }
+        } catch (err) { toast(err.message); }
+      });
+    }
+    await renderAdmin();
+    if (!dlg.open) dlg.showModal();
+  }
+
+  async function renderAdmin() {
+    const dlg = $('#adminDlg');
+    const r = await api('/admin/users');
+    const rows = r.users.map((u) => `<tr>
+      <td>${esc(u.username)}${u.you ? ' (you)' : ''}${u.admin ? ' · admin' : ''}</td>
+      <td>${new Date(u.created).toLocaleDateString()}</td>
+      <td>${u.signedIn ? 'signed in' : ''}</td>
+      <td>${u.you || u.admin ? '' : `<button type="button" data-reset="${u.id}" data-name="${esc(u.username)}">New password</button> <button type="button" class="danger" data-del="${u.id}" data-name="${esc(u.username)}">Delete</button>`}</td></tr>`).join('');
+    dlg.innerHTML = `<div class="dialog-inner">
+      <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Admin</h2><button type="button" data-close>Close</button></div>
+      <p>${r.total} of ${r.max} accounts. Sign-up is <strong>${esc(r.signup)}</strong>. You can manage accounts here but you cannot see anyone's feeds or reading.</p>
+      <p id="adminNote" class="admin-note"></p>
+      <table class="admin-table"><thead><tr><th>Username</th><th>Joined</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    </div>`;
   }
 
   // ---------- helpers ----------

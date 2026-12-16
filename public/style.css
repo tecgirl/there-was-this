@@ -499,3 +499,10 @@ button.danger { border-color: var(--accent); color: var(--accent); }
 body.locked .masthead, body.locked .layout { visibility: hidden; }
 
 .auth[hidden], #accountBtn[hidden], #codeRow[hidden] { display: none; }
+
+.admin-table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+.admin-table th { text-align: left; font-family: var(--mono); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid var(--rule); padding: .3rem .4rem; }
+.admin-table td { padding: .45rem .4rem; border-bottom: 1px solid var(--select); vertical-align: middle; }
+.admin-table td:last-child { text-align: right; white-space: nowrap; }
+.admin-note:not(:empty) { border: 1px solid var(--accent); padding: .6rem .8rem; }
+.admin-note code { font-family: var(--mono); user-select: all; }
