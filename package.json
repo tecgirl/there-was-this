@@ -5,7 +5,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=20"
   },
   "scripts": {
     "start": "node start.js",
@@ -17,5 +17,8 @@
     "express": "^5.1.0",
     "fast-xml-parser": "^4.5.0",
     "jsdom": "^25.0.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^11.7.0"
   }
 }
