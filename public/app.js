@@ -134,7 +134,7 @@
       .finally(() => {
         statsLoading = false;
         if (muteStats) {
-          if (localStorage.getItem('twt-mutes-open') === '1') renderSidebar();
+          if (!document.activeElement?.closest?.('#sidebar form')) renderSidebar();
           if ($('#mutesDlg')?.open) renderMutes($('#mutesDlg [name=scope]')?.value || '');
         }
       });
@@ -384,7 +384,8 @@
       ${navRow('all', 'All stories', '')}
       ${navRow('unread', 'Unread', unreadNav, unreadNav > 0)}
       ${navRow('starred', 'Starred', data.totals.starred)}
-      ${data.mutes.length ? navRow('muted', 'Muted', '') : ''}`;
+      ${data.mutes.length ? navRow('muted', 'Muted', muteStats ? muteStats.total : '') : ''}`;
+    ensureMuteStats();
 
     h += `<div class="section-label">Folders</div>`;
     for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
@@ -429,7 +430,7 @@
   function renderList() {
     let h = `<div class="list-head"><h2>${esc(scopeName())}</h2><button id="markAll" type="button">Mark all read</button></div>`;
     if (scope === 'muted') {
-      h += `<div class="hidden-note">These stories match your mute filters, so they stay out of every other list. <button type="button" class="link-btn" data-open-mutes>Manage filters</button></div>`;
+      h += `<div class="hidden-note">These stories from the last 14 days match your mute filters, so they stay out of every other list. <button type="button" class="link-btn" data-open-mutes>Manage filters</button></div>`;
     }
     if (hiddenHere > 0) {
       h += `<div class="hidden-note"><button type="button" class="link-btn" data-view-muted>${hiddenHere} ${hiddenHere === 1 ? 'story' : 'stories'} hidden by your mute filters</button></div>`;

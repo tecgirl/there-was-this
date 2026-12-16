@@ -576,11 +576,11 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       const mutes = loadMutes(db, uid);
       if (!mutes.length) return res.json({ items: [], hidden: 0 });
       const all = db
-        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
-        .all({ u: uid });
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published >= :since ORDER BY i.published DESC LIMIT 8000`)
+        .all({ u: uid, since: Date.now() - 14 * 864e5 });
       const held = all.filter((r) => isMuted(r, mutes));
       return res.json({
-        items: held.slice(0, 200).map((r) => ({ ...itemOut(r), mutedBy: [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))] })),
+        items: held.slice(0, 500).map((r) => ({ ...itemOut(r), mutedBy: [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))] })),
         hidden: 0,
       });
     }
