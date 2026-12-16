@@ -264,3 +264,11 @@ test('mutes can be scoped to a folder, and follow feeds moved in or out of it', 
   await u.call('DELETE', `/folders/${news}`);
   assert.equal((await u.call('GET', '/feeds')).body.mutes.length, 0);
 });
+
+test('static files are revalidated, never served from a stale cache', async () => {
+  for (const f of ['/', '/app.js', '/style.css', '/theme.js']) {
+    const r = await fetch(BASE.replace('/api', '') + f);
+    assert.equal(r.status, 200, f);
+    assert.equal(r.headers.get('cache-control'), 'no-cache', f);
+  }
+});

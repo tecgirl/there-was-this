@@ -65,7 +65,8 @@ export function createApp(db) {
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.text({ type: ['text/xml', 'application/xml', 'text/x-opml', 'text/plain'], limit: '3mb' }));
-  app.use(express.static(path.join(here, 'public')));
+  // Browsers must check for a newer copy each time, so an update never leaves a mix of old and new files.
+app.use(express.static(path.join(here, 'public'), { setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
 
   // Refresh runs queue one after another, so each reads the feed list as it is when it starts.
   let queue = Promise.resolve();
