@@ -83,3 +83,21 @@ test('stripHtml and sanitize remove markup and scripts', () => {
   assert.equal(stripHtml('<p>Tom &amp; Jerry</p>'), 'Tom & Jerry');
   assert.ok(!sanitize('<p>ok</p><script>alert(1)</script>').includes('script'));
 });
+
+test('feeds with deeply nested markup or thousands of character codes still parse', () => {
+  const deep = '<div>'.repeat(300) + 'deep' + '</div>'.repeat(300);
+  const codes = '&#8220;quoted&#8221; '.repeat(3000);
+  const xml = `<?xml version="1.0"?><rss version="2.0"><channel><title>Big</title>
+    <item><title>One</title><link>https://e.com/1</link><guid>1</guid><description>${codes}</description><content:encoded xmlns:content="http://purl.org/rss/1.0/modules/content/">${deep}</content:encoded></item></channel></rss>`;
+  const f = parseFeed(xml);
+  assert.equal(f.items.length, 1);
+  assert.ok(f.items[0].summary.includes('quoted'), 'falls back to the description when the body is nested markup');
+});
+
+test('an entity bomb is still refused', () => {
+  const xml = `<?xml version="1.0"?><!DOCTYPE r [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;"><!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;"><!ENTITY e "&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;"><!ENTITY f "&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;"><!ENTITY g "&f;&f;&f;&f;&f;&f;&f;&f;&f;&f;">]>
+    <rss version="2.0"><channel><title>x</title><item><title>&g;&g;&g;&g;&g;&g;&g;&g;&g;&g;</title><link>https://e.com</link></item></channel></rss>`;
+  let out = null;
+  try { out = parseFeed(xml); } catch { out = 'refused'; }
+  assert.ok(out === 'refused' || !String(out.items?.[0]?.title || '').length || String(out.items[0].title).length < 5_000_001);
+});

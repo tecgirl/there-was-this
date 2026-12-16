@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fetchFeed, refreshFeed, refreshAll } from './lib/feeds.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchingMutes, readerView } from './lib/items.js';
+import { readFileSync } from 'node:fs';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -29,6 +30,8 @@ const safeEqual = (a, b) => {
   const y = Buffer.from(String(b));
   return x.length === y.length && crypto.timingSafeEqual(x, y);
 };
+
+const VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 
 export function createApp(db) {
   const app = express();
@@ -338,6 +341,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     }
 
     res.json({
+      version: VERSION,
       user: { username: req.user.username, isAdmin: req.user.isAdmin },
       totals: {
         unread: feeds.reduce((n, f) => n + f.unread, 0),
@@ -575,7 +579,20 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
         .all({ u: uid });
       const held = all.filter((r) => isMuted(r, mutes));
-      return res.json({ items: held.slice(0, 200).map(itemOut), hidden: 0 });
+      return res.json({
+        items: held.slice(0, 200).map((r) => ({ ...itemOut(r), mutedBy: [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))] })),
+        hidden: 0,
+      });
+    }
+    if (String(req.query.scope || '').startsWith('search:')) {
+      const q = String(req.query.scope).slice(7).trim().slice(0, 200);
+      if (!q) return res.json({ items: [], hidden: 0 });
+      const mutes = loadMutes(db, uid);
+      const all = db
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
+        .all({ u: uid });
+      const found = all.filter((r) => matchesQuery(r, q) && !isMuted(r, mutes));
+      return res.json({ items: found.slice(0, 200).map(itemOut), hidden: 0 });
     }
     const scope = scopeSql(req.query.scope);
     const rows = db

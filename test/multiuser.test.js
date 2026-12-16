@@ -343,3 +343,31 @@ test('the Muted view lists exactly what the filters hide', async () => {
   assert.equal(muted.length, shown.hidden, 'muted view matches the hidden count');
   assert.ok(!shown.items.some((i) => muted.find((m) => m.id === i.id)), 'muted stories are not in All');
 });
+
+test('search, muted-by keywords and the version number', async () => {
+  const u = client();
+  await u.call('POST', '/auth/signup', { username: 'gina', password: 'ginaspassword1' });
+  await u.call('POST', '/feeds', { url: FEED_A });
+  const feeds = (await u.call('GET', '/feeds')).body;
+  assert.match(feeds.version, /^\d+\.\d+\.\d+$/);
+
+  const all = (await u.call('GET', '/items?scope=all')).body.items;
+  assert.ok(all.length > 0);
+  const word = all[0].title.split(/\s+/).find((w) => w.length > 3).toLowerCase();
+  const hit = (await u.call('GET', `/items?scope=${encodeURIComponent('search:' + word)}`)).body.items;
+  assert.ok(hit.some((i) => i.id === all[0].id), 'finds a story by a word in its title');
+  assert.equal((await u.call('GET', `/items?scope=${encodeURIComponent('search:zzzqqqnomatch')}`)).body.items.length, 0);
+  assert.equal((await u.call('GET', '/items?scope=search:')).body.items.length, 0);
+
+  await u.call('POST', '/mutes', { phrase: 'storm' });
+  const muted = (await u.call('GET', '/items?scope=muted')).body.items;
+  assert.ok(muted.length > 0);
+  assert.ok(muted.every((i) => i.mutedBy.includes('storm')), 'each muted story says which keyword hid it');
+  const found = (await u.call('GET', `/items?scope=${encodeURIComponent('search:storm')}`)).body.items;
+  assert.equal(found.length, 0, 'search does not surface muted stories');
+
+  // another person's search never sees your feeds
+  const v = client();
+  await v.call('POST', '/auth/signup', { username: 'hank', password: 'hankspassword1' });
+  assert.equal((await v.call('GET', `/items?scope=${encodeURIComponent('search:' + word)}`)).body.items.length, 0);
+});

@@ -102,6 +102,7 @@
     dlg.innerHTML = `<div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Account</h2><button type="button" data-close>Close</button></div>
         <p>Signed in as <strong>${esc(data?.user?.username || '')}</strong>.</p>
+        <p class="hint">There Was This v${esc(data?.version || '')}</p>
         <p><button type="button" id="signOut">Sign out</button>${data?.user?.isAdmin ? ' <button type="button" id="openAdmin">Admin</button>' : ''}</p>
         <div class="section-label">Change password</div>
         <form class="account-form">
@@ -346,6 +347,7 @@
     if (scope === 'unread') return 'Unread';
     if (scope === 'starred') return 'Starred';
     if (scope === 'muted') return 'Muted';
+    if (scope.startsWith('search:')) return `Search: ${scope.slice(7)}`;
     const [type, id] = scope.split(':');
     if (type === 'feed') {
       const f = data.folders.flatMap((x) => x.feeds).concat(data.unfiled).find((x) => String(x.id) === id);
@@ -408,11 +410,17 @@
     const options = [`<option value="">Unfiled</option>`]
       .concat(data.folders.map((f) => `<option value="${f.id}">${esc(f.name)}</option>`))
       .join('');
-    h += `<div class="section-label">Add a feed</div>
+    h += `<div class="section-label">Search stories</div>
+      <form id="searchForm" class="add-form">
+        <input name="q" type="search" placeholder="Search titles and text" value="${scope.startsWith('search:') ? esc(scope.slice(7)) : ''}" autocomplete="off">
+        <div class="row"><button>Search</button>${scope.startsWith('search:') ? '<button type="button" data-clear-search>Clear</button>' : ''}</div>
+      </form>
+      <div class="section-label">Add a feed</div>
       <form id="addFeed" class="add-form">
         <input name="url" type="text" placeholder="https://example.com/feed.xml" required>
         <div class="row"><select name="folderId">${options}</select><button>Add</button></div>
       </form>`;
+    h += `<div class="version">There Was This v${esc(data.version || '')}</div>`;
     $('#sidebar').innerHTML = h;
   }
 
@@ -435,6 +443,7 @@
         <div class="kicker">${esc(it.feedTitle)}</div>
         <h3>${esc(it.title)}</h3>
         <p class="dek">${esc(it.excerpt)}</p>
+        ${it.mutedBy?.length ? `<div class="muted-by">Muted by ${it.mutedBy.map((k) => `“${esc(k)}”`).join(', ')}</div>` : ''}
         <div class="meta"><span>${relTime(it.published)}</span>${it.author ? `<span>${esc(it.author)}</span>` : ''}
           <span class="spacer"></span>
           <button class="star ${it.starred ? 'on' : ''}" data-star="${it.id}" title="${it.starred ? 'Unstar' : 'Star'}">${it.starred ? '★' : '☆'}</button>
@@ -969,6 +978,7 @@
 
     $('#sidebar').addEventListener('click', async (e) => {
       const t = e.target;
+      if (t.closest('[data-clear-search]')) return setScope('all');
       const navBtn = t.closest('[data-scope]');
       if (navBtn) return setScope(navBtn.dataset.scope);
       const feedBtn = t.closest('[data-feed]');
@@ -1001,6 +1011,12 @@
       }
     });
 
+    $('#sidebar').addEventListener('submit', (e) => {
+      if (e.target.id !== 'searchForm') return;
+      e.preventDefault();
+      const q = e.target.q.value.trim();
+      if (q) setScope(`search:${q}`);
+    });
     $('#sidebar').addEventListener('submit', async (e) => {
       if (e.target.id !== 'addFeed') return;
       e.preventDefault();
