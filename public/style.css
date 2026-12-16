@@ -483,4 +483,3 @@ body { font-family: var(--ui); }
 select { font-family: var(--mono); font-size: 13px; }
 @media (max-width: 680px) { .body { font-size: calc(var(--body-size) - 1px); } }
 
-.reader .actions select { max-width: 200px; }

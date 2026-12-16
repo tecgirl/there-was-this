@@ -204,7 +204,6 @@
         <button id="starBtn" type="button">${d.starred ? '★ Starred' : '☆ Star'}</button>
         <button id="readBtn" type="button">${d.read ? 'Mark unread' : 'Mark read'}</button>
         <button id="muteToggle" type="button">Mute…</button>
-        <select id="readerType" aria-label="Typeface" title="Typeface (press t to cycle)">${typeOptions()}</select>
       </div>
       <form class="mute-box" id="muteBox">
         <input name="phrase" placeholder="word or phrase" required minlength="2" size="18">
@@ -221,7 +220,6 @@
     // Drop cap on the first real paragraph, wherever the article HTML nests it.
     const firstP = [...reader.querySelectorAll('.body p')].find((p) => p.textContent.trim().length > 80);
     if (firstP) firstP.classList.add('dropcap');
-    $('#readerType').value = window.TWT_THEME.getType();
     reader.dataset.item = d.id;
     reader.dataset.feedId = d.feedId;
     reader.dataset.url = d.url || '';
@@ -233,13 +231,10 @@
   const typeOptions = () =>
     window.TWT_THEME.types.map(([v, n]) => `<option value="${v}">Type: ${n}</option>`).join('');
 
-  // Keep the masthead menu and the reader menu showing the same choice.
   function applyType(v) {
     window.TWT_THEME.setType(v);
     const top = $('#typeSel');
-    const inReader = $('#readerType');
     if (top) top.value = v;
-    if (inReader) inReader.value = v;
   }
 
   async function share() {
@@ -706,9 +701,6 @@
           .then(loadItems)
           .catch((err) => toast(err.message));
       }
-    });
-    $('#reader').addEventListener('change', (e) => {
-      if (e.target.id === 'readerType') applyType(e.target.value);
     });
     $('#reader').addEventListener('submit', (e) => {
       if (e.target.id !== 'muteBox') return;
