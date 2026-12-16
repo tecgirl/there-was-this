@@ -421,9 +421,51 @@
   function setScope(next) {
     scope = next;
     selectedId = null;
+    if (isPhone()) showListPane(true);
     renderSidebar();
     $('#reader').innerHTML = `<div class="placeholder">Choose a story to read.</div>`;
     loadItems().catch((e) => toast(e.message));
+  }
+
+  // ---------- phone layout: one pane at a time (stories, reader or folders) ----------
+
+  const isPhone = () => window.matchMedia('(max-width: 680px)').matches;
+  let listScroll = 0;
+
+  function setView(v) {
+    document.body.dataset.view = v;
+    const label = { list: '☰ Folders & feeds', reader: '← Back to stories', menu: '← Back to stories' }[v];
+    $('#mobNav').textContent = label;
+  }
+
+  function showReaderPane() {
+    if (!isPhone()) return;
+    if (document.body.dataset.view !== 'reader') {
+      listScroll = window.scrollY;
+      history.pushState({ v: 'reader' }, '');
+    }
+    setView('reader');
+    window.scrollTo(0, 0);
+  }
+
+  function showListPane(fromHistory) {
+    if (!isPhone()) return;
+    const was = document.body.dataset.view;
+    setView('list');
+    if (!fromHistory && was === 'reader' && history.state?.v === 'reader') history.back();
+    if (was === 'reader') requestAnimationFrame(() => window.scrollTo(0, listScroll));
+    else window.scrollTo(0, 0);
+  }
+
+  function bindPhone() {
+    setView('list');
+    $('#mobNav').addEventListener('click', () => {
+      const v = document.body.dataset.view;
+      if (v === 'list') { setView('menu'); window.scrollTo(0, 0); }
+      else showListPane(false);
+    });
+    window.addEventListener('popstate', () => { if (document.body.dataset.view === 'reader') showListPane(true); });
+    window.matchMedia('(max-width: 680px)').addEventListener('change', () => setView('list'));
   }
 
   // ---------- reader ----------
@@ -437,6 +479,7 @@
 
   async function openItem(id) {
     selectedId = id;
+    showReaderPane();
     const token = ++readerToken;
     document.querySelectorAll('.story').forEach((el) => el.classList.toggle('selected', Number(el.dataset.item) === id));
     const row = items.find((i) => i.id === id);
@@ -850,6 +893,7 @@
   // ---------- wiring ----------
 
   function bind() {
+    bindPhone();
     $('#dateline').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 
     $('#refreshBtn').addEventListener('click', refresh);
