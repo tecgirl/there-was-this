@@ -27,7 +27,8 @@ test('stories with no headline in the feed get one from the article page', async
         <item><title>Has a title</title><link>http://127.0.0.1:${port}/a2</link><guid>a2</guid><pubDate>${new Date().toUTCString()}</pubDate><description>two</description></item></channel></rss>`);
     }
     res.setHeader('content-type', 'text/html');
-    res.end('<html><head><meta property="og:title" content="Real headline from the page"></head><body>hi</body></html>');
+    // Real article pages are big; the headline is near the top.
+    res.end('<html><head><meta property="og:title" content="Real headline from the page"></head><body>' + 'x'.repeat(900_000) + '</body></html>');
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const db = openDb(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'twt-h-')), 'r.sqlite'));
