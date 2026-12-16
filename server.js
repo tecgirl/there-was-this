@@ -567,6 +567,16 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
 
   api.get('/items', (req, res) => {
     const uid = req.user.id;
+    if (req.query.scope === 'muted') {
+      // Everything your filters are hiding, newest first, from the feeds you follow.
+      const mutes = loadMutes(db, uid);
+      if (!mutes.length) return res.json({ items: [], hidden: 0 });
+      const all = db
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
+        .all({ u: uid });
+      const held = all.filter((r) => isMuted(r, mutes));
+      return res.json({ items: held.slice(0, 200).map(itemOut), hidden: 0 });
+    }
     const scope = scopeSql(req.query.scope);
     const rows = db
       .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')} ORDER BY i.published DESC LIMIT 400`)

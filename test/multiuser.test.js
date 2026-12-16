@@ -328,3 +328,18 @@ test('mute stats and the hidden count show that filters are working', async () =
 
   assert.equal((await client().call('GET', '/mutes/stats')).status, 401);
 });
+
+test('the Muted view lists exactly what the filters hide', async () => {
+  const u = client();
+  await u.call('POST', '/auth/signup', { username: 'frank', password: 'franksecret1' });
+  await u.call('POST', '/feeds', { url: FEED_A });
+  await u.call('POST', '/feeds', { url: FEED_B });
+  assert.equal((await u.call('GET', '/items?scope=muted')).body.items.length, 0, 'no filters, nothing muted');
+  await u.call('POST', '/mutes', { phrase: 'storm' });
+  const muted = (await u.call('GET', '/items?scope=muted')).body.items;
+  const shown = (await u.call('GET', '/items?scope=all')).body;
+  assert.equal(muted.length, 2);
+  assert.ok(muted.every((i) => /storm/i.test(i.title + (i.summary || ''))));
+  assert.equal(muted.length, shown.hidden, 'muted view matches the hidden count');
+  assert.ok(!shown.items.some((i) => muted.find((m) => m.id === i.id)), 'muted stories are not in All');
+});

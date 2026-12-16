@@ -345,6 +345,7 @@
     if (scope === 'all') return 'All stories';
     if (scope === 'unread') return 'Unread';
     if (scope === 'starred') return 'Starred';
+    if (scope === 'muted') return 'Muted';
     const [type, id] = scope.split(':');
     if (type === 'feed') {
       const f = data.folders.flatMap((x) => x.feeds).concat(data.unfiled).find((x) => String(x.id) === id);
@@ -380,7 +381,8 @@
     let h = `<div class="section-label">Reading</div>
       ${navRow('all', 'All stories', '')}
       ${navRow('unread', 'Unread', unreadNav, unreadNav > 0)}
-      ${navRow('starred', 'Starred', data.totals.starred)}`;
+      ${navRow('starred', 'Starred', data.totals.starred)}
+      ${data.mutes.length ? navRow('muted', 'Muted', '') : ''}`;
 
     h += `<div class="section-label">Folders</div>`;
     for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
@@ -418,8 +420,11 @@
 
   function renderList() {
     let h = `<div class="list-head"><h2>${esc(scopeName())}</h2><button id="markAll" type="button">Mark all read</button></div>`;
+    if (scope === 'muted') {
+      h += `<div class="hidden-note">These stories match your mute filters, so they stay out of every other list. <button type="button" class="link-btn" data-open-mutes>Manage filters</button></div>`;
+    }
     if (hiddenHere > 0) {
-      h += `<div class="hidden-note"><button type="button" class="link-btn" data-open-mutes>${hiddenHere} ${hiddenHere === 1 ? 'story' : 'stories'} hidden by your mute filters</button></div>`;
+      h += `<div class="hidden-note"><button type="button" class="link-btn" data-view-muted>${hiddenHere} ${hiddenHere === 1 ? 'story' : 'stories'} hidden by your mute filters</button></div>`;
     }
     if (!items.length) {
       h += `<div class="empty">Nothing here yet. Try another folder, or press Refresh.</div>`;
@@ -685,7 +690,7 @@
         <a class="button" href="/api/export">Export OPML</a>
       </div>
       <div class="section-label" style="display:flex;justify-content:space-between;align-items:center">
-        <span>Folders and feeds · <span class="drag-hint">drag ⠿ or </span>use the arrows to reorder</span>
+        <span>Folders and feeds · <span class="drag-hint">drag ⠿ to reorder feeds · </span>arrows reorder folders</span>
         <button type="button" data-sort-folders>Sort folders A–Z</button></div>
       <div id="groups">`;
     groups.forEach((g, gi) => {
@@ -702,16 +707,15 @@
         ${movable ? `<button type="button" data-delete-folder="${g.id}" title="Delete folder (feeds stay, moved to Unfiled)">Delete</button>` : ''}
       </div>
       <table class="feed-table"><tbody data-gid="${key}">`;
-      if (!g.feeds.length) h += `<tr class="nodrag"><td colspan="5" style="color:var(--muted)">No feeds in this folder.</td></tr>`;
+      if (!g.feeds.length) h += `<tr class="nodrag"><td colspan="4" style="color:var(--muted)">No feeds in this folder.</td></tr>`;
       g.feeds.forEach((f, fi) => {
         h += `<tr data-fid="${f.id}" draggable="true">
           <td class="grip" title="Drag to reorder">⠿</td>
-          <td class="grow"><input value="${esc(f.title)}" data-feed-title="${f.id}" title="${esc(f.xmlUrl)}">
+          <td class="grow"><a class="feed-link" href="${esc(f.htmlUrl || f.xmlUrl)}" target="_blank" rel="noopener" title="Open ${esc(f.title)}">${esc(f.title)}</a>
+            <input class="feed-edit" hidden value="${esc(f.title)}" data-feed-title="${f.id}" title="${esc(f.xmlUrl)}">
             ${f.lastError ? `<div class="err">${esc(f.lastError)}</div>` : ''}</td>
-          <td class="nowrap"><button type="button" data-move-feed="up" data-id="${f.id}" ${fi === 0 ? 'disabled' : ''} title="Move up">▲</button>
-            <button type="button" data-move-feed="down" data-id="${f.id}" ${fi === g.feeds.length - 1 ? 'disabled' : ''} title="Move down">▼</button></td>
           <td><select data-feed-folder="${f.id}">${folderOptions(g.id)}</select></td>
-          <td class="nowrap"><a href="${esc(f.htmlUrl || f.xmlUrl)}" target="_blank" rel="noopener">site ↗</a>
+          <td class="nowrap"><button type="button" data-rename-feed="${f.id}">Rename</button>
             <button type="button" data-delete-feed="${f.id}">Remove</button></td>
         </tr>`;
       });
@@ -817,12 +821,15 @@
       const o = currentOrder();
       return saveOrder(move(o.folders, Number(mf.dataset.id), mf.dataset.moveFolder), o.feeds);
     }
-    const mv = e.target.closest('[data-move-feed]');
-    if (mv) {
-      const o = currentOrder();
-      const key = Object.keys(o.feeds).find((k) => o.feeds[k].includes(Number(mv.dataset.id)));
-      o.feeds[key] = move(o.feeds[key], Number(mv.dataset.id), mv.dataset.moveFeed);
-      return saveOrder(o.folders, o.feeds);
+    const rn = e.target.closest('[data-rename-feed]');
+    if (rn) {
+      const row = rn.closest('tr');
+      row.querySelector('.feed-link').hidden = true;
+      const input = row.querySelector('.feed-edit');
+      input.hidden = false;
+      input.focus();
+      input.select();
+      return;
     }
     if (e.target.closest('[data-sort-folders]')) {
       const o = currentOrder();
@@ -873,6 +880,7 @@
       if (!title) return;
       await api(`/feeds/${t.dataset.feedTitle}`, { method: 'PATCH', body: { title } });
       await loadFeeds();
+      renderManage();
     }
     if (t.matches('[data-folder-name]')) {
       const name = t.value.trim();
@@ -1009,6 +1017,7 @@
     });
 
     $('#list').addEventListener('click', (e) => {
+      if (e.target.closest('[data-view-muted]')) return setScope('muted');
       if (e.target.closest('[data-open-mutes]')) return openMutes();
       const star = e.target.closest('[data-star]');
       if (star) {
