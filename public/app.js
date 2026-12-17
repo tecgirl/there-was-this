@@ -559,11 +559,11 @@
   // Same rules as the server: "quoted phrases" match whole words, other words match anywhere.
   function queryTerms(query) {
     const out = [];
-    const re = /"([^"]+)"|(\S+)/g;
+    const re = /["“”„]([^"“”„]+)["“”„]|(\S+)/g; // straight or curly quotes mark a phrase
     let m;
     while ((m = re.exec(String(query)))) {
       const whole = m[1] !== undefined;
-      const text = (whole ? m[1] : m[2].replace(/"/g, '')).trim().toLowerCase();
+      const text = (whole ? m[1] : m[2].replace(/["“”„]/g, '')).trim().toLowerCase();
       if (text.length >= 2) out.push({ text, whole });
     }
     return out;
