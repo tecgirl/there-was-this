@@ -421,7 +421,8 @@
         <input name="url" type="text" placeholder="https://example.com/feed.xml" required>
         <div class="row"><select name="folderId">${options}</select><button>Add</button></div>
       </form>`;
-    h += `<div class="version">There Was This v${esc(data.version || '')}</div>`;
+    h += `<div class="version">There Was This v${esc(data.version || '')}</div>
+      <div class="made">Made with &lt;3 by <a href="https://tecgirl.me" target="_blank" rel="noopener">tecgirl</a></div>`;
     $('#sidebar').innerHTML = h;
   }
 
@@ -452,6 +453,8 @@
       </div>`;
     }
     $('#list').innerHTML = h;
+    // Mark the search term in the story cards too, so it's easy to see why each one matched.
+    if (scope.startsWith('search:')) highlightTerms($('#list'), scope.slice(7));
   }
 
   async function loadItems() {
@@ -469,6 +472,7 @@
   function setScope(next) {
     scope = next;
     selectedId = null;
+    $('#list').scrollTop = 0; // a new folder or feed starts at the top
     if (isPhone()) showListPane(true);
     renderSidebar();
     $('#reader').innerHTML = `<div class="placeholder">Choose a story to read.</div>`;
@@ -545,6 +549,28 @@
     }
   }
 
+  // Wraps each search word in <mark> inside the text of `root`, leaving tags and links intact.
+  function highlightTerms(root, query) {
+    const words = [...new Set(String(query).split(/\s+/).filter((w) => w.length >= 2))];
+    if (!root || !words.length) return;
+    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (re.test(n.nodeValue) ? (re.lastIndex = 0, NodeFilter.FILTER_ACCEPT) : NodeFilter.FILTER_REJECT),
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const frag = document.createDocumentFragment();
+      const parts = node.nodeValue.split(new RegExp(re.source, 'gi'));
+      parts.forEach((part, i) => {
+        if (!part) return;
+        if (i % 2 === 1) { const m = document.createElement('mark'); m.textContent = part; frag.appendChild(m); }
+        else frag.appendChild(document.createTextNode(part));
+      });
+      node.parentNode.replaceChild(frag, node);
+    }
+  }
+
   function renderReader(d, rd) {
     const byline = [rd.byline || d.author, fullDate(d.published)].filter(Boolean).join(' · ');
     $('#reader').innerHTML = `<div class="reader-inner">
@@ -569,6 +595,7 @@
     </div>`;
     const reader = $('#reader');
     reader.scrollTop = 0;
+    if (scope.startsWith('search:')) { highlightTerms(reader.querySelector('h1'), scope.slice(7)); highlightTerms(reader.querySelector('.body'), scope.slice(7)); }
     reader.querySelectorAll('.body a').forEach((a) => { a.target = '_blank'; a.rel = 'noopener'; });
     // Drop cap on the first real paragraph, wherever the article HTML nests it.
     const firstP = [...reader.querySelectorAll('.body p')].find((p) => p.textContent.trim().length > 80);
@@ -960,17 +987,25 @@
 
   function bind() {
     bindPhone();
-    $('#dateline').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    // The date line follows today's date: refresh it when the app comes back into view, and once a minute.
+    const updateDateline = () => {
+      const s = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+      if ($('#dateline').textContent !== s) $('#dateline').textContent = s;
+    };
+    updateDateline();
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) updateDateline(); });
+    window.addEventListener('focus', updateDateline);
+    setInterval(updateDateline, 60_000);
 
     $('#refreshBtn').addEventListener('click', refresh);
     $('#manageBtn').addEventListener('click', openManage);
 
     const themeLabel = () => {
       const p = window.TWT_THEME.getPref();
-      $('#themeBtn').textContent = 'Theme: ' + ({ auto: 'Auto', sun: 'Sunrise/sunset', light: 'Light', dark: 'Dark' }[p] || 'Auto');
+      $('#themeBtn').textContent = 'Theme: ' + ({ auto: 'Auto', light: 'Light', dark: 'Dark' }[p] || 'Auto');
     };
     $('#themeBtn').addEventListener('click', () => {
-      const order = ['auto', 'sun', 'light', 'dark'];
+      const order = ['auto', 'light', 'dark'];
       const next = order[(order.indexOf(window.TWT_THEME.getPref()) + 1) % order.length];
       window.TWT_THEME.setPref(next);
       themeLabel();

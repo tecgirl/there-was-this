@@ -591,6 +591,10 @@ body.locked .mobbar { display: none !important; }
 
 .muted-by { margin: 4px 0 2px; font-family: var(--mono); font-size: 11px; letter-spacing: .04em; color: var(--muted); }
 .version { margin: 22px 0 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .06em; }
+.made { margin: 0 0 8px; font-family: var(--mono); font-size: 11px; color: var(--muted); letter-spacing: .06em; }
+.made a { color: inherit; text-decoration: underline; }
+mark { background: #ffe066; color: #1a1a1a; padding: 0 .1em; border-radius: 2px; }
+[data-theme="dark"] mark { background: #7a5c00; color: #fff4c2; }
 #searchForm input[type=search] { -webkit-appearance: none; appearance: none; border-radius: 0; }
 
 /* Story footer: time and author on one line each, star pinned right */

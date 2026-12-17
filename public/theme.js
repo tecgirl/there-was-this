@@ -8,8 +8,8 @@
 
   function getPref() {
     var p = localStorage.getItem(PREF_KEY);
-    // Anyone who already shared a location under the old Auto (nothing chosen yet) keeps sunrise/sunset.
-    if (!p) return getLoc() ? 'sun' : 'auto';
+    // Sunrise/sunset is now part of Auto. Saved 'sun' choices carry over to Auto.
+    if (!p || p === 'sun') return 'auto';
     return p;
   }
 
@@ -46,7 +46,7 @@
   function isDark(now) {
     var pref = getPref();
     if (pref === 'light' || pref === 'dark') return pref === 'dark';
-    var loc = pref === 'sun' ? getLoc() : null;
+    var loc = pref === 'auto' ? getLoc() : null;
     if (!loc) return now.getHours() < 7 || now.getHours() >= 19;
     // Sunrise and sunset can fall on a neighbouring UTC day for locations far from Greenwich, so
     // check the days either side. The most recent sunrise or sunset before now decides the theme.
@@ -97,14 +97,14 @@
 
   function setPref(value) {
     localStorage.setItem(PREF_KEY, value);
-    if (value === 'sun') locate(true);
+    if (value === 'auto') locate(true);
     apply();
   }
 
   // Typeface set: stored per browser, applied before paint like the theme.
   var TYPES = [
-    ['5', 'Teletype'], ['1', 'Broadsheet'], ['2', 'Wood Type'], ['3', 'Tabloid'],
-    ['4', 'Editorial'], ['6', 'Fashion Didone'], ['0', 'Chivo (original)']
+    ['5', 'Teletype'], ['1', 'Broadsheet'], ['2', 'Wood'], ['3', 'Tabloid'],
+    ['4', 'Editorial'], ['6', 'Fashion'], ['0', 'Chivo']
   ];
   function getType() {
     var v = localStorage.getItem('twt-type');
@@ -134,7 +134,7 @@
   applySize();
 
   apply();
-  if (getPref() === 'sun') locate(false);
+  if (getPref() === 'auto') locate(false);
   setInterval(apply, 10 * 60 * 1000);
   window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType, stepSize: stepSize, getSizeIndex: getSizeIndex, sizeCount: SIZES.length };
 })();
