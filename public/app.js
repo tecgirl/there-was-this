@@ -4,6 +4,7 @@
 
   let data = null; // { totals, folders, unfiled, mutes }
   let scope = 'all'; // all | unread | starred | feed:<id> | folder:<id>
+  let searchMuted = true; // whether search results include muted stories
   let items = [];
   let hiddenHere = 0;
   let muteStats = null; // { days, total, perMute } for the filters list
@@ -387,10 +388,14 @@
       ${data.mutes.length ? navRow('muted', 'Muted', muteStats ? muteStats.total : '') : ''}`;
     ensureMuteStats();
 
-    h += `<div class="section-label">Folders</div>`;
-    for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
-    if (data.unfiled.length) {
-      h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
+    // Sections (folders) can be hidden as a whole; open by default, remembered in this browser.
+    const sectionsOpen = localStorage.getItem('twt-sections-open') !== '0';
+    h += `<div class="section-label"><button type="button" class="link-btn" data-toggle-sections aria-expanded="${sectionsOpen}">${sectionsOpen ? '▾' : '▸'} Sections</button></div>`;
+    if (sectionsOpen) {
+      for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
+      if (data.unfiled.length) {
+        h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
+      }
     }
 
     // Collapsed by default; the choice is remembered in this browser.
@@ -414,6 +419,7 @@
     h += `<div class="section-label">Search stories</div>
       <form id="searchForm" class="add-form">
         <input name="q" type="search" placeholder="Search titles and text" value="${scope.startsWith('search:') ? esc(scope.slice(7)) : ''}" autocomplete="off">
+        <label class="check"><input type="checkbox" name="withMuted" ${searchMuted ? 'checked' : ''}> include muted stories</label>
         <div class="row"><button>Search</button>${scope.startsWith('search:') ? '<button type="button" data-clear-search>Clear</button>' : ''}</div>
       </form>
       <div class="section-label">Add a feed</div>
@@ -458,7 +464,8 @@
   }
 
   async function loadItems() {
-    const r = await api(`/items?scope=${encodeURIComponent(scope)}`);
+    const hideMuted = scope.startsWith('search:') && !searchMuted ? '&muted=0' : '';
+    const r = await api(`/items?scope=${encodeURIComponent(scope)}${hideMuted}`);
     items = r.items;
     hiddenHere = r.hidden || 0;
     renderList();
@@ -486,7 +493,7 @@
 
   function setView(v) {
     document.body.dataset.view = v;
-    const label = { list: '☰ Folders & feeds', reader: '← Back to stories', menu: '← Back to stories' }[v];
+    const label = { list: '☰ Sections & feeds', reader: '← Back to stories', menu: '← Back to stories' }[v];
     $('#mobNav').textContent = label;
   }
 
@@ -549,24 +556,52 @@
     }
   }
 
-  // Wraps each search word in <mark> inside the text of `root`, leaving tags and links intact.
+  // Same rules as the server: "quoted phrases" match whole words, other words match anywhere.
+  function queryTerms(query) {
+    const out = [];
+    const re = /"([^"]+)"|(\S+)/g;
+    let m;
+    while ((m = re.exec(String(query)))) {
+      const whole = m[1] !== undefined;
+      const text = (whole ? m[1] : m[2].replace(/"/g, '')).trim().toLowerCase();
+      if (text.length >= 2) out.push({ text, whole });
+    }
+    return out;
+  }
+
+  // Wraps each matching term in <mark> inside the text of `root`, leaving tags and links intact.
   function highlightTerms(root, query) {
-    const words = [...new Set(String(query).split(/\s+/).filter((w) => w.length >= 2))];
-    if (!root || !words.length) return;
-    const re = new RegExp(`(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi');
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: (n) => (re.test(n.nodeValue) ? (re.lastIndex = 0, NodeFilter.FILTER_ACCEPT) : NodeFilter.FILTER_REJECT),
-    });
+    const terms = queryTerms(query);
+    if (!root || !terms.length) return;
+    const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(terms.map((t) => esc(t.text)).join('|'), 'giu');
+    const isWord = (c) => !!c && /[\p{L}\p{N}]/u.test(c);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const nodes = [];
     while (walker.nextNode()) nodes.push(walker.currentNode);
     for (const node of nodes) {
+      const s = node.nodeValue;
+      const ranges = [];
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(s))) {
+        const start = m.index;
+        const end = start + m[0].length;
+        const low = m[0].toLowerCase();
+        const needsWhole = terms.filter((t) => t.text === low).every((t) => t.whole);
+        if (!needsWhole || (!isWord(s[start - 1]) && !isWord(s[end]))) ranges.push([start, end]);
+      }
+      if (!ranges.length) continue;
       const frag = document.createDocumentFragment();
-      const parts = node.nodeValue.split(new RegExp(re.source, 'gi'));
-      parts.forEach((part, i) => {
-        if (!part) return;
-        if (i % 2 === 1) { const m = document.createElement('mark'); m.textContent = part; frag.appendChild(m); }
-        else frag.appendChild(document.createTextNode(part));
-      });
+      let at = 0;
+      for (const [a, b] of ranges) {
+        if (a > at) frag.appendChild(document.createTextNode(s.slice(at, a)));
+        const mark = document.createElement('mark');
+        mark.textContent = s.slice(a, b);
+        frag.appendChild(mark);
+        at = b;
+      }
+      if (at < s.length) frag.appendChild(document.createTextNode(s.slice(at)));
       node.parentNode.replaceChild(frag, node);
     }
   }
@@ -1042,6 +1077,10 @@
       }
       const folderName = t.closest('[data-folder]');
       if (folderName && folderName.dataset.folder !== 'unfiled') return setScope('folder:' + folderName.dataset.folder);
+      if (t.closest('[data-toggle-sections]')) {
+        localStorage.setItem('twt-sections-open', localStorage.getItem('twt-sections-open') === '0' ? '1' : '0');
+        return renderSidebar();
+      }
       if (t.closest('[data-toggle-mutes]')) {
         localStorage.setItem('twt-mutes-open', localStorage.getItem('twt-mutes-open') === '1' ? '0' : '1');
         return renderSidebar();
@@ -1065,6 +1104,7 @@
       if (e.target.id !== 'searchForm') return;
       e.preventDefault();
       const q = e.target.q.value.trim();
+      searchMuted = e.target.withMuted.checked;
       if (q) setScope(`search:${q}`);
     });
     $('#sidebar').addEventListener('submit', async (e) => {

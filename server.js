@@ -637,7 +637,8 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
         .all({ u: uid });
       // Muted stories are included, tagged with the keyword(s) that hide them elsewhere.
-      const found = all.filter((r) => matchesQuery(r, q));
+      const hideMuted = req.query.muted === '0'; // the search form's "include muted stories" box
+      const found = all.filter((r) => matchesQuery(r, q) && (!hideMuted || !isMuted(r, mutes)));
       return res.json({
         items: found.slice(0, 200).map((r) => {
           const by = [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))];
