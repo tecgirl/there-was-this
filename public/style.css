@@ -595,6 +595,7 @@ body.locked .mobbar { display: none !important; }
 .made a { color: inherit; text-decoration: underline; }
 mark { background: #ffe066; color: #1a1a1a; padding: 0 .1em; border-radius: 2px; }
 [data-theme="dark"] mark { background: #7a5c00; color: #fff4c2; }
+#sidebar label.check { display: flex; gap: .4rem; align-items: center; margin: 2px 0 0; font-family: var(--mono); font-size: 11px; letter-spacing: .06em; color: var(--muted); text-transform: none; }
 #searchForm input[type=search] { -webkit-appearance: none; appearance: none; border-radius: 0; }
 
 /* Story footer: time and author on one line each, star pinned right */
