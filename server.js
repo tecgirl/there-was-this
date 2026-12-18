@@ -6,7 +6,7 @@ import { refreshFeed, refreshAll } from './lib/feeds.js';
 import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -679,14 +679,12 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       const folderRows = db.prepare('SELECT id, name FROM folders WHERE user_id = ? ORDER BY position, name').all(uid);
       const folderName = new Map(folderRows.map((f) => [f.id, f.name]));
       const folderOrder = new Map(folderRows.map((f, i) => [f.id, i]));
+      const cover = coverageCounts(db, uid, candidates.map((r) => ({ id: r.id, feed_id: r.feed_id, title: r.title, published: r.published })));
       const bySection = new Map();
       for (const r of candidates) {
         const key = r.folder_id == null ? 'unfiled' : r.folder_id;
         if (!bySection.has(key)) bySection.set(key, []);
-        bySection.get(key).push({
-          r,
-          coverage: findRelated(db, uid, { id: r.id, feed_id: r.feed_id, title: r.title, published: r.published }, 50).length,
-        });
+        bySection.get(key).push({ r, coverage: cover.get(r.id) || 0 });
       }
       const keys = [...bySection.keys()].sort(
         (a, b) => (a === 'unfiled') - (b === 'unfiled') || (folderOrder.get(a) ?? 0) - (folderOrder.get(b) ?? 0)

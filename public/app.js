@@ -402,15 +402,15 @@
     const sectionsOpen = localStorage.getItem('twt-sections-open') !== '0';
     h += `<div class="section-label"><button type="button" class="link-btn" data-toggle-sections aria-expanded="${sectionsOpen}">${sectionsOpen ? '▾' : '▸'} Sections</button></div>`;
     if (sectionsOpen) {
-      if (data.saved?.length) {
-        h += `<div class="section-label">Saved searches</div>`;
-        for (const s of data.saved) {
-          h += `<div class="folder-row"><span class="name" data-saved="${s.id}" title="Search: ${esc(s.query)}">${esc(s.query)}</span><button type="button" class="link-btn" data-del-saved="${s.id}" title="Remove saved search">✕</button></div>`;
-        }
-      }
       for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
       if (data.unfiled.length) {
         h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
+      }
+      if (data.saved?.length) {
+        h += `<div class="section-label saved-label">Saved searches</div>`;
+        for (const s of data.saved) {
+          h += `<div class="folder-row"><span class="name" data-saved="${s.id}" title="Search: ${esc(s.query)}">${esc(s.query)}</span><button type="button" class="link-btn" data-del-saved="${s.id}" title="Remove saved search">✕</button></div>`;
+        }
       }
     }
 
@@ -461,7 +461,9 @@
       h += `<div class="hidden-note"><button type="button" class="link-btn" data-view-muted>${hiddenHere} ${hiddenHere === 1 ? 'story' : 'stories'} hidden by your mute filters</button></div>`;
     }
     if (!items.length) {
-      h += `<div class="empty">Nothing here yet. Try another folder, or press Refresh.</div>`;
+      h += scope === 'top'
+        ? `<div class="empty">No unread stories from the last two days yet.</div>`
+        : `<div class="empty">Nothing here yet. Try another folder, or press Refresh.</div>`;
     }
     let lastSection = '';
     for (const it of items) {
