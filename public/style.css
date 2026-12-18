@@ -602,7 +602,8 @@ mark { background: #ffe066; color: #1a1a1a; padding: 0 .1em; border-radius: 2px;
 #searchForm .row { display: flex; flex-wrap: wrap; gap: 6px; }
 #searchForm .row select { flex: 1 1 100%; min-width: 0; }
 #searchForm .row button { white-space: nowrap; }
-.saved-label { margin-top: 14px; }
+.saved-head { margin-top: 14px; }
+.saved-head .section-label { margin: 0; border: 0; padding: 0; }
 
 /* Story footer: time and author on one line each, star pinned right */
 .story .meta { align-items: baseline; flex-wrap: nowrap; }

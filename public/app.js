@@ -407,8 +407,9 @@
         h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
       }
       if (data.saved?.length) {
-        h += `<div class="section-label saved-label">Saved searches</div>`;
-        for (const s of data.saved) {
+        const savedOpen = !collapsed.has('saved');
+        h += `<div class="folder-row saved-head"><span class="chev" data-collapse="saved" title="${savedOpen ? 'Collapse' : 'Expand'}">${savedOpen ? '▾' : '▸'}</span><span class="name section-label">Saved searches</span><span class="count">${data.saved.length}</span></div>`;
+        if (savedOpen) for (const s of data.saved) {
           h += `<div class="folder-row"><span class="name" data-saved="${s.id}" title="Search: ${esc(s.query)}">${esc(s.query)}</span><button type="button" class="link-btn" data-del-saved="${s.id}" title="Remove saved search">✕</button></div>`;
         }
       }
