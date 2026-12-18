@@ -4,13 +4,42 @@ A small, self-hosted RSS reader with a newspaper look.
 
 ## Features
 
-- Add, remove, rename and organize feeds into folders; import and export OPML
-- Reader view for articles
-- Related coverage across your feeds
-- Mute filters for words and phrases
-- Star stories and share links
-- Light and dark themes that follow the time of day, plus a choice of typefaces
-- Individual accounts, each with its own private library
+**Library**
+
+- Add, rename, move and remove feeds; organise them into sections (called folders in the code); import and export OPML
+- Discover a feed from any site address, and fill in missing headlines
+- Individual accounts, each with its own private library and read state
+- Optional invite-code sign-up, or sign-up can be closed entirely
+
+**Reading**
+
+- Reader view for each article, with links to the original
+- Unread, Starred and All views, plus a Mark all read button for folders, feeds and All
+- Related coverage: other feeds carrying the same story
+- Top Stories: the five most-covered unread stories from the last two days in each section, with section headers
+- Stories dated in the future are hidden, and a story that appears through two feeds shows once
+- Refresh on demand, and automatically every few minutes
+
+**Mute filters**
+
+- Hide words and phrases everywhere, or only in one feed or section
+- A Muted view shows what your filters are holding back, and a feed's or section's own muted stories can be opened from its hidden-stories link
+- Opening a muted story marks it read; the Muted list itself has no Mark all read
+
+**Search**
+
+- Quoted phrases match the exact words, straight or curly quotes; unquoted words match anywhere
+- Search Title, Content, or All (the default)
+- Choose whether muted stories are included
+- Matches are highlighted in the list and the article
+- Save a search under Sections; it re-runs when tapped, and the saved list collapses
+
+**Look and feel**
+
+- Newspaper typefaces to choose from, and text sizes
+- Light, dark and Auto themes; Auto follows sunrise and sunset once you share your location
+- Layout that works on a phone, with one pane at a time
+- Version number shown in the sidebar and the Account dialog
 
 ## Running it
 
@@ -34,17 +63,13 @@ Set these as environment variables if you need to change the defaults.
 | `SIGNUP_CODE` | Require a code to create an account |
 | `SIGNUPS_CLOSED` | Set to `1` to stop new accounts |
 | `ADMIN_USERS` | Comma-separated usernames that get the Admin screen |
+| `MAX_USERS` | Maximum number of accounts (default `200`) |
+| `MAX_FEEDS_PER_USER` | Maximum feeds in one library (default `1000`) |
 
-More options are available in the source for refresh timing, limits and proxy setup.
+More options are available in the source for refresh timing and proxy setup.
 
 ## Notes
 
 - Use HTTPS if you expose it to the internet.
 - Keep the data folder out of synced folders such as Dropbox.
 - There is no email-based password reset.
-
-## Tests
-
-```bash
-npm test
-```
