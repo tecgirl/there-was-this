@@ -1,6 +1,6 @@
 # There Was This
 
-A small, self-hosted RSS reader with a newspaper look.
+A self-hosted RSS reader with a newspaper look, mute filters, reader view and related stories.
 
 ## Features
 
