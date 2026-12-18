@@ -6,7 +6,7 @@ import { refreshFeed, refreshAll } from './lib/feeds.js';
 import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -275,8 +275,10 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
   // Rows are `items i` + `sub` (their subscription, may be null for starred strays) + `s` (their state).
   function scopeSql(scope = 'all') {
     const [type, rawId] = String(scope).split(':');
-    if (type === 'starred') return { sql: 's.starred = 1', params: [] };
-    const follow = 'sub.id IS NOT NULL';
+    // Stories dated in the future (feeds sometimes get dates wrong) stay hidden until their time comes.
+    const notFuture = `i.published <= ${Date.now()}`;
+    if (type === 'starred') return { sql: `s.starred = 1 AND ${notFuture}`, params: [] };
+    const follow = `sub.id IS NOT NULL AND ${notFuture}`;
     if (type === 'unread') return { sql: `${follow} AND COALESCE(s.is_read, 0) = 0`, params: [] };
     if (type === 'feed') return { sql: 'sub.id = ?', params: [num(rawId)] };
     if (type === 'folder') return { sql: 'sub.folder_id = ?', params: [num(rawId)] };
@@ -343,6 +345,10 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
 
     res.json({
       version: VERSION,
+      saved: db
+        .prepare('SELECT id, query, field, include_muted FROM saved_searches WHERE user_id = ? ORDER BY position, id')
+        .all(uid)
+        .map((s) => ({ id: s.id, query: s.query, field: s.field, includeMuted: !!s.include_muted })),
       user: { username: req.user.username, isAdmin: req.user.isAdmin },
       totals: {
         unread: feeds.reduce((n, f) => n + f.unread, 0),
@@ -612,33 +618,101 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     res.type('text/x-opml').attachment('therewasthis.opml').send(buildOpml(folders));
   });
 
+  // ----- Saved searches (listed under Sections) -----
+  const SEARCH_FIELDS = ['all', 'title', 'content'];
+  api.post('/searches', (req, res) => {
+    const uid = req.user.id;
+    const query = String(req.body?.query || '').trim().slice(0, 200);
+    if (query.length < 2) return res.status(400).json({ error: 'Type a word or phrase to save' });
+    const count = db.prepare('SELECT COUNT(*) AS n FROM saved_searches WHERE user_id = ?').get(uid).n;
+    if (count >= 50) return res.status(400).json({ error: 'You can save up to 50 searches' });
+    const field = SEARCH_FIELDS.includes(req.body?.field) ? req.body.field : 'all';
+    const r = db
+      .prepare(
+        `INSERT INTO saved_searches (user_id, query, field, include_muted, position, created)
+         VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(position), 0) + 1 FROM saved_searches WHERE user_id = ?), ?)`
+      )
+      .run(uid, query, field, req.body?.includeMuted === false ? 0 : 1, uid, Date.now());
+    res.status(201).json({ id: Number(r.lastInsertRowid) });
+  });
+
+  api.delete('/searches/:id', (req, res) => {
+    db.prepare('DELETE FROM saved_searches WHERE id = ? AND user_id = ?').run(num(req.params.id), req.user.id);
+    res.status(204).end();
+  });
+
   // ----- Items -----
 
   api.get('/items', (req, res) => {
     const uid = req.user.id;
-    if (req.query.scope === 'muted') {
+    const scopeText = String(req.query.scope || '');
+    if (scopeText === 'muted' || scopeText.startsWith('muted:')) {
       // Everything your filters are hiding, newest first, from the feeds you follow.
+      // "muted:feed:ID" or "muted:folder:ID" narrows it to one feed or section.
       const mutes = loadMutes(db, uid);
       if (!mutes.length) return res.json({ items: [], hidden: 0 });
+      const now = Date.now();
       const all = db
-        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published >= :since ORDER BY i.published DESC LIMIT 8000`)
-        .all({ u: uid, since: Date.now() - 14 * 864e5 });
-      const held = all.filter((r) => isMuted(r, mutes));
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published >= :since AND i.published <= :now ORDER BY i.published DESC LIMIT 8000`)
+        .all({ u: uid, since: now - 14 * 864e5, now });
+      const [, within, withinId] = scopeText.split(':');
+      let held = uniqueByLink(all.filter((r) => isMuted(r, mutes)));
+      if (within === 'feed') held = held.filter((r) => r.feed_id === num(withinId));
+      if (within === 'folder') held = held.filter((r) => r.folder_id === num(withinId));
       return res.json({
         items: held.slice(0, 500).map((r) => ({ ...itemOut(r), mutedBy: [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))] })),
         hidden: 0,
       });
+    }
+    if (req.query.scope === 'top') {
+      // The most talked-about unread stories from the last two days: five per section,
+      // ranked by how many other feeds cover the same story.
+      const mutes = loadMutes(db, uid);
+      const now = Date.now();
+      const rows = db
+        .prepare(
+          `${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND COALESCE(s.is_read, 0) = 0
+           AND i.published BETWEEN :from AND :now ORDER BY i.published DESC LIMIT 150`
+        )
+        .all({ u: uid, from: now - 2 * 864e5, now });
+      const candidates = uniqueByLink(rows).filter((r) => !isMuted(r, mutes));
+      const folderRows = db.prepare('SELECT id, name FROM folders WHERE user_id = ? ORDER BY position, name').all(uid);
+      const folderName = new Map(folderRows.map((f) => [f.id, f.name]));
+      const folderOrder = new Map(folderRows.map((f, i) => [f.id, i]));
+      const bySection = new Map();
+      for (const r of candidates) {
+        const key = r.folder_id == null ? 'unfiled' : r.folder_id;
+        if (!bySection.has(key)) bySection.set(key, []);
+        bySection.get(key).push({
+          r,
+          coverage: findRelated(db, uid, { id: r.id, feed_id: r.feed_id, title: r.title, published: r.published }, 50).length,
+        });
+      }
+      const keys = [...bySection.keys()].sort(
+        (a, b) => (a === 'unfiled') - (b === 'unfiled') || (folderOrder.get(a) ?? 0) - (folderOrder.get(b) ?? 0)
+      );
+      const items = [];
+      for (const key of keys) {
+        const section = key === 'unfiled' ? 'Unfiled' : folderName.get(key) || 'Section';
+        const top = bySection
+          .get(key)
+          .sort((a, b) => b.coverage - a.coverage || b.r.published - a.r.published)
+          .slice(0, 5);
+        for (const { r, coverage } of top) items.push({ ...itemOut(r), section, coverage });
+      }
+      return res.json({ items, hidden: 0 });
     }
     if (String(req.query.scope || '').startsWith('search:')) {
       const q = String(req.query.scope).slice(7).trim().slice(0, 200);
       if (!q) return res.json({ items: [], hidden: 0 });
       const mutes = loadMutes(db, uid);
       const all = db
-        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL ORDER BY i.published DESC LIMIT 4000`)
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published <= ${Date.now()} ORDER BY i.published DESC LIMIT 4000`)
         .all({ u: uid });
       // Muted stories are included, tagged with the keyword(s) that hide them elsewhere.
       const hideMuted = req.query.muted === '0'; // the search form's "include muted stories" box
-      const found = all.filter((r) => matchesQuery(r, q) && (!hideMuted || !isMuted(r, mutes)));
+      const field = ['title', 'content'].includes(req.query.in) ? req.query.in : 'all';
+      const found = uniqueByLink(all.filter((r) => matchesQuery(r, q, field) && (!hideMuted || !isMuted(r, mutes))));
       return res.json({
         items: found.slice(0, 200).map((r) => {
           const by = [...new Set(matchingMutes(r, mutes).map((m) => m.phrase))];
@@ -652,8 +726,9 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')} ORDER BY i.published DESC LIMIT 400`)
       .all({ u: uid, ...(scope.params.length ? { p: scope.params[0] } : {}) });
     const mutes = loadMutes(db, uid);
-    const kept = rows.filter((r) => !isMuted(r, mutes));
-    res.json({ items: kept.slice(0, 200).map(itemOut), hidden: rows.length - kept.length });
+    const unmuted = rows.filter((r) => !isMuted(r, mutes));
+    const kept = uniqueByLink(unmuted);
+    res.json({ items: kept.slice(0, 200).map(itemOut), hidden: rows.length - unmuted.length });
   });
 
   api.get('/items/:id', (req, res) => {
@@ -695,6 +770,10 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     const raw = String(req.body?.scope || 'all');
     const scope = raw === 'unread' ? scopeSql('all') : scopeSql(raw);
     if (raw === 'starred') return res.json({ marked: 0 });
+    // Only folders, feeds and All stories can be marked read in one go.
+    if (raw.startsWith('muted') || raw === 'top' || raw.startsWith('search:')) {
+      return res.status(400).json({ error: 'Mark read works on folders, feeds and all stories' });
+    }
     const r = db
       .prepare(
         `INSERT INTO item_state (user_id, item_id, is_read)

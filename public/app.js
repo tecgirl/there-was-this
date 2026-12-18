@@ -5,6 +5,7 @@
   let data = null; // { totals, folders, unfiled, mutes }
   let scope = 'all'; // all | unread | starred | feed:<id> | folder:<id>
   let searchMuted = true; // whether search results include muted stories
+  let searchField = 'all'; // what a search looks in: all | title | content
   let items = [];
   let hiddenHere = 0;
   let muteStats = null; // { days, total, perMute } for the filters list
@@ -347,7 +348,15 @@
     if (scope === 'all') return 'All stories';
     if (scope === 'unread') return 'Unread';
     if (scope === 'starred') return 'Starred';
+    if (scope === 'top') return 'Top Stories';
     if (scope === 'muted') return 'Muted';
+    if (scope.startsWith('muted:')) {
+      const [, t, id] = scope.split(':');
+      const name = t === 'feed'
+        ? data.folders.flatMap((x) => x.feeds).concat(data.unfiled).find((x) => String(x.id) === id)?.title
+        : data.folders.find((x) => String(x.id) === id)?.name;
+      return `Muted · ${name || ''}`.trim();
+    }
     if (scope.startsWith('search:')) return `Search: ${scope.slice(7)}`;
     const [type, id] = scope.split(':');
     if (type === 'feed') {
@@ -385,6 +394,7 @@
       ${navRow('all', 'All stories', '')}
       ${navRow('unread', 'Unread', unreadNav, unreadNav > 0)}
       ${navRow('starred', 'Starred', data.totals.starred)}
+      ${navRow('top', 'Top Stories', '')}
       ${data.mutes.length ? navRow('muted', 'Muted', muteStats ? muteStats.total : '') : ''}`;
     ensureMuteStats();
 
@@ -392,6 +402,12 @@
     const sectionsOpen = localStorage.getItem('twt-sections-open') !== '0';
     h += `<div class="section-label"><button type="button" class="link-btn" data-toggle-sections aria-expanded="${sectionsOpen}">${sectionsOpen ? '▾' : '▸'} Sections</button></div>`;
     if (sectionsOpen) {
+      if (data.saved?.length) {
+        h += `<div class="section-label">Saved searches</div>`;
+        for (const s of data.saved) {
+          h += `<div class="folder-row"><span class="name" data-saved="${s.id}" title="Search: ${esc(s.query)}">${esc(s.query)}</span><button type="button" class="link-btn" data-del-saved="${s.id}" title="Remove saved search">✕</button></div>`;
+        }
+      }
       for (const f of data.folders) h += folderBlock(String(f.id), f.name, f.unread, f.feeds);
       if (data.unfiled.length) {
         h += folderBlock('unfiled', 'Unfiled', data.unfiled.reduce((s, f) => s + f.unread, 0), data.unfiled);
@@ -420,7 +436,7 @@
       <form id="searchForm" class="add-form">
         <input name="q" type="search" placeholder="Search titles and text" value="${scope.startsWith('search:') ? esc(scope.slice(7)) : ''}" autocomplete="off">
         <label class="check"><input type="checkbox" name="withMuted" ${searchMuted ? 'checked' : ''}> include muted stories</label>
-        <div class="row"><button>Search</button>${scope.startsWith('search:') ? '<button type="button" data-clear-search>Clear</button>' : ''}</div>
+        <div class="row"><select name="field" aria-label="Search in">${[['all', 'All'], ['title', 'Title'], ['content', 'Content']].map(([v, n]) => `<option value="${v}" ${searchField === v ? 'selected' : ''}>${n}</option>`).join('')}</select><button>Search</button>${scope.startsWith('search:') ? '<button type="button" data-save-search>Save</button><button type="button" data-clear-search>Clear</button>' : ''}</div>
       </form>
       <div class="section-label">Add a feed</div>
       <form id="addFeed" class="add-form">
@@ -435,8 +451,10 @@
   // ---------- story list ----------
 
   function renderList() {
-    let h = `<div class="list-head"><h2>${esc(scopeName())}</h2><button id="markAll" type="button">Mark all read</button></div>`;
-    if (scope === 'muted') {
+    const inMuted = scope === 'muted' || scope.startsWith('muted:');
+    const canMarkAll = !inMuted && scope !== 'top' && !scope.startsWith('search:');
+    let h = `<div class="list-head"><h2>${esc(scopeName())}</h2>${canMarkAll ? '<button id="markAll" type="button">Mark all read</button>' : ''}</div>`;
+    if (inMuted) {
       h += `<div class="hidden-note">These stories from the last 14 days match your mute filters, so they stay out of every other list. <button type="button" class="link-btn" data-open-mutes>Manage filters</button></div>`;
     }
     if (hiddenHere > 0) {
@@ -445,7 +463,12 @@
     if (!items.length) {
       h += `<div class="empty">Nothing here yet. Try another folder, or press Refresh.</div>`;
     }
+    let lastSection = '';
     for (const it of items) {
+      if (it.section && it.section !== lastSection) {
+        lastSection = it.section;
+        h += `<div class="section-head">${esc(it.section)}</div>`;
+      }
       h += `<div class="story ${it.read ? '' : 'unread'} ${it.id === selectedId ? 'selected' : ''}" data-item="${it.id}" tabindex="0">
         <span class="dot"></span>
         <div class="kicker">${esc(it.feedTitle)}</div>
@@ -465,7 +488,8 @@
 
   async function loadItems() {
     const hideMuted = scope.startsWith('search:') && !searchMuted ? '&muted=0' : '';
-    const r = await api(`/items?scope=${encodeURIComponent(scope)}${hideMuted}`);
+    const inField = scope.startsWith('search:') ? `&in=${searchField}` : '';
+    const r = await api(`/items?scope=${encodeURIComponent(scope)}${hideMuted}${inField}`);
     items = r.items;
     hiddenHere = r.hidden || 0;
     renderList();
@@ -1063,6 +1087,21 @@
 
     $('#sidebar').addEventListener('click', async (e) => {
       const t = e.target;
+      if (t.closest('[data-save-search]')) {
+        const query = scope.slice(7);
+        return api('/searches', { method: 'POST', body: { query, field: searchField, includeMuted: searchMuted } })
+          .then(() => { toast('Search saved under Sections'); return loadFeeds(); })
+          .catch((err) => toast(err.message));
+      }
+      const delSaved = t.closest('[data-del-saved]');
+      if (delSaved) {
+        return api(`/searches/${delSaved.dataset.delSaved}`, { method: 'DELETE' }).then(loadFeeds).catch((err) => toast(err.message));
+      }
+      const savedBtn = t.closest('[data-saved]');
+      if (savedBtn) {
+        const s = data.saved.find((x) => String(x.id) === savedBtn.dataset.saved);
+        if (s) { searchField = s.field; searchMuted = s.includeMuted; return setScope(`search:${s.query}`); }
+      }
       if (t.closest('[data-clear-search]')) return setScope('all');
       const navBtn = t.closest('[data-scope]');
       if (navBtn) return setScope(navBtn.dataset.scope);
@@ -1105,6 +1144,7 @@
       e.preventDefault();
       const q = e.target.q.value.trim();
       searchMuted = e.target.withMuted.checked;
+      searchField = e.target.field.value;
       if (q) setScope(`search:${q}`);
     });
     $('#sidebar').addEventListener('submit', async (e) => {
@@ -1123,7 +1163,7 @@
     });
 
     $('#list').addEventListener('click', (e) => {
-      if (e.target.closest('[data-view-muted]')) return setScope('muted');
+      if (e.target.closest('[data-view-muted]')) return setScope(scope.startsWith('feed:') || scope.startsWith('folder:') ? `muted:${scope}` : 'muted');
       if (e.target.closest('[data-open-mutes]')) return openMutes();
       const star = e.target.closest('[data-star]');
       if (star) {
