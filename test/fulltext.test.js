@@ -76,3 +76,9 @@ test('articles cached before search covered their text are filled in', async () 
   const found = await call('GET', `/items?scope=${encodeURIComponent('search:Gary A. Rizzo')}`);
   assert.equal(found.body.items.length, 1);
 });
+
+test('invisible characters inside a name do not stop a phrase search', async () => {
+  const { matchesQuery } = await import('../lib/items.js');
+  const item = { title: 'x', summary: '', body_text: 'the mix was led by gary a.\u200b rizzo, with kevin.' };
+  assert.equal(matchesQuery(item, '"Gary A. Rizzo"', 'content'), true);
+});
