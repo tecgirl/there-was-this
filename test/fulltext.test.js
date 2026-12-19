@@ -69,3 +69,10 @@ test('a name that only appears in the article is found after the article is fetc
   assert.equal(found.body.items[0].title, 'Sound design for the new film');
   assert.equal(found.body.items[0].body_text, undefined, 'article text is not sent to the browser');
 });
+
+test('articles cached before search covered their text are filled in', async () => {
+  db.exec("UPDATE reader_cache SET text = ''");
+  await fillFullText(db);
+  const found = await call('GET', `/items?scope=${encodeURIComponent('search:Gary A. Rizzo')}`);
+  assert.equal(found.body.items.length, 1);
+});
