@@ -6,7 +6,7 @@ import { refreshFeed, refreshAll } from './lib/feeds.js';
 import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -74,10 +74,19 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
 
   // Refresh runs queue one after another, so each reads the feed list as it is when it starts.
   let queue = Promise.resolve();
+  let fullTextBusy = false;
+  // Full article text is fetched after a refresh, in the background, so the refresh itself returns quickly.
+  const startFullText = () => {
+    if (fullTextBusy) return;
+    fullTextBusy = true;
+    fillFullText(db)
+      .catch((e) => console.error('Full text failed', e))
+      .finally(() => { fullTextBusy = false; });
+  };
   const runRefresh = (opts) => {
     const run = queue.then(() => refreshAll(db, RETENTION_DAYS, opts));
     queue = run.catch(() => {});
-    return run;
+    return run.then((r) => { startFullText(); return r; });
   };
   app.locals.refresh = () => runRefresh();
 
@@ -705,7 +714,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       if (!q) return res.json({ items: [], hidden: 0 });
       const mutes = loadMutes(db, uid);
       const all = db
-        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published <= ${Date.now()} ORDER BY i.published DESC LIMIT 4000`)
+        .prepare(`${SELECT_ITEM}, rc.text AS body_text ${FROM_ITEMS} LEFT JOIN reader_cache rc ON rc.item_id = i.id WHERE sub.id IS NOT NULL AND i.published <= ${Date.now()} ORDER BY i.published DESC LIMIT 4000`)
         .all({ u: uid });
       // Muted stories are included, tagged with the keyword(s) that hide them elsewhere.
       const hideMuted = req.query.muted === '0'; // the search form's "include muted stories" box
