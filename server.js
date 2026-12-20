@@ -6,7 +6,7 @@ import { refreshFeed, refreshAll } from './lib/feeds.js';
 import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText, attachBodies } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -662,8 +662,9 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       if (!mutes.length) return res.json({ items: [], hidden: 0 });
       const now = Date.now();
       const all = db
-        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published >= :since AND i.published <= :now ORDER BY i.published DESC LIMIT 8000`)
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published >= :since AND i.published <= :now ORDER BY i.published DESC LIMIT 2000`)
         .all({ u: uid, since: now - 14 * 864e5, now });
+      attachBodies(db, all);
       const [, within, withinId] = scopeText.split(':');
       let held = uniqueByLink(all.filter((r) => isMuted(r, mutes)));
       if (within === 'feed') held = held.filter((r) => r.feed_id === num(withinId));
@@ -684,6 +685,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
            AND i.published BETWEEN :from AND :now ORDER BY i.published DESC LIMIT 150`
         )
         .all({ u: uid, from: now - 2 * 864e5, now });
+      attachBodies(db, rows);
       const candidates = uniqueByLink(rows).filter((r) => !isMuted(r, mutes));
       const folderRows = db.prepare('SELECT id, name FROM folders WHERE user_id = ? ORDER BY position, name').all(uid);
       const folderName = new Map(folderRows.map((f) => [f.id, f.name]));
@@ -714,8 +716,9 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       if (!q) return res.json({ items: [], hidden: 0 });
       const mutes = loadMutes(db, uid);
       const all = db
-        .prepare(`${SELECT_ITEM}, rc.text AS body_text ${FROM_ITEMS} LEFT JOIN reader_cache rc ON rc.item_id = i.id WHERE sub.id IS NOT NULL AND i.published <= ${Date.now()} ORDER BY i.published DESC LIMIT 4000`)
+        .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND i.published <= ${Date.now()} ORDER BY i.published DESC LIMIT 4000`)
         .all({ u: uid });
+      attachBodies(db, all);
       // Muted stories are included, tagged with the keyword(s) that hide them elsewhere.
       const hideMuted = req.query.muted === '0'; // the search form's "include muted stories" box
       const field = ['title', 'content'].includes(req.query.in) ? req.query.in : 'all';
@@ -733,6 +736,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       .prepare(`${SELECT_ITEM} ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')} ORDER BY i.published DESC LIMIT 400`)
       .all({ u: uid, ...(scope.params.length ? { p: scope.params[0] } : {}) });
     const mutes = loadMutes(db, uid);
+    attachBodies(db, rows);
     const unmuted = rows.filter((r) => !isMuted(r, mutes));
     const kept = uniqueByLink(unmuted);
     res.json({ items: kept.slice(0, 200).map(itemOut), hidden: rows.length - unmuted.length });

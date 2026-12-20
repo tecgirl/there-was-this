@@ -82,3 +82,11 @@ test('invisible characters inside a name do not stop a phrase search', async () 
   const item = { title: 'x', summary: '', body_text: 'the mix was led by gary a.\u200b rizzo, with kevin.' };
   assert.equal(matchesQuery(item, '"Gary A. Rizzo"', 'content'), true);
 });
+
+test('a mute hides a story when the term appears only in the full article', async () => {
+  const mute = await call('POST', '/mutes', { phrase: 'rizzo' });
+  assert.equal(mute.status, 201);
+  const shown = await call('GET', '/items?scope=all');
+  assert.equal(shown.body.items.filter((i) => i.title === 'Sound design for the new film').length, 0, 'hidden by the body match');
+  assert.ok(shown.body.hidden >= 1);
+});
