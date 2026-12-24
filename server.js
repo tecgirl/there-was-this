@@ -6,7 +6,7 @@ import { refreshFeed, refreshAll } from './lib/feeds.js';
 import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, markMutedRead, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText, attachBodies } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, flagMuted, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText, attachBodies } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -80,6 +80,10 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     if (fullTextBusy) return;
     fullTextBusy = true;
     fillFullText(db)
+      // New article text can match a mute that only mentions a phrase in the body, so re-check flags.
+      .then(() => {
+        for (const { user_id } of db.prepare('SELECT DISTINCT user_id FROM mutes').all()) flagMuted(db, user_id);
+      })
       .catch((e) => console.error('Full text failed', e))
       .finally(() => { fullTextBusy = false; });
   };
@@ -288,7 +292,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     const notFuture = `i.published <= ${Date.now()}`;
     if (type === 'starred') return { sql: `s.starred = 1 AND ${notFuture}`, params: [] };
     const follow = `sub.id IS NOT NULL AND ${notFuture}`;
-    if (type === 'unread') return { sql: `${follow} AND COALESCE(s.is_read, 0) = 0`, params: [] };
+    if (type === 'unread') return { sql: `${follow} AND COALESCE(s.is_read, 0) = 0 AND COALESCE(s.is_muted, 0) = 0`, params: [] };
     if (type === 'feed') return { sql: 'sub.id = ?', params: [num(rawId)] };
     if (type === 'folder') return { sql: 'sub.folder_id = ?', params: [num(rawId)] };
     return { sql: follow, params: [] };
@@ -330,7 +334,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       .prepare(
         `SELECT sub.id, sub.folder_id, sub.title, f.xml_url, f.html_url, f.last_fetched, f.last_error,
            (SELECT COUNT(*) FROM items i LEFT JOIN item_state s ON s.item_id = i.id AND s.user_id = sub.user_id
-            WHERE i.feed_id = sub.feed_id AND COALESCE(s.is_read, 0) = 0) AS unread
+            WHERE i.feed_id = sub.feed_id AND COALESCE(s.is_read, 0) = 0 AND COALESCE(s.is_muted, 0) = 0) AS unread
          FROM subscriptions sub JOIN feeds f ON f.id = sub.feed_id
          WHERE sub.user_id = ? ORDER BY sub.position, sub.id`
       )
@@ -458,7 +462,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         )
         .run(uid, feed.id, folderId, title, uid);
       if (parsed) await refreshFeed(db, feed, RETENTION_DAYS); // first fill; existing feeds already have stories
-      markMutedRead(db, uid);
+      flagMuted(db, uid);
       res.status(201).json({ id: Number(r.lastInsertRowid), feedUrl: foundAt });
     })
   );
@@ -494,7 +498,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         target = { ...feed, xml_url: found.url };
       }
       const r = await refreshFeed(db, target, RETENTION_DAYS);
-      markMutedRead(db, uid);
+      flagMuted(db, uid);
       res.json({ url: found.url, added: r.added || 0 });
     })
   );
@@ -515,7 +519,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
          position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM subscriptions WHERE user_id = ?) ELSE position END
        WHERE id = ?`
     ).run(title, folderId, moved ? 1 : 0, uid, sub.id);
-    if (moved) markMutedRead(db, uid);
+    if (moved) flagMuted(db, uid);
     res.status(204).end();
   });
 
@@ -681,7 +685,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       const now = Date.now();
       const rows = db
         .prepare(
-          `${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND COALESCE(s.is_read, 0) = 0
+          `${SELECT_ITEM} ${FROM_ITEMS} WHERE sub.id IS NOT NULL AND COALESCE(s.is_read, 0) = 0 AND COALESCE(s.is_muted, 0) = 0
            AND i.published BETWEEN :from AND :now ORDER BY i.published DESC LIMIT 150`
         )
         .all({ u: uid, from: now - 2 * 864e5, now });
@@ -788,7 +792,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     const r = db
       .prepare(
         `INSERT INTO item_state (user_id, item_id, is_read)
-         SELECT :u, i.id, 1 ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')}
+         SELECT :u, i.id, 1 ${FROM_ITEMS} WHERE ${scope.sql.replace(/\?/g, ':p')} AND COALESCE(s.is_muted, 0) = 0
          ON CONFLICT(user_id, item_id) DO UPDATE SET is_read = 1 WHERE is_read = 0`
       )
       .run({ u: uid, ...(scope.params.length ? { p: scope.params[0] } : {}) });
@@ -813,7 +817,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       feedId = sub.feed_id;
     }
     const r = db.prepare('INSERT INTO mutes (user_id, phrase, whole_word, feed_id, folder_id, created) VALUES (?, ?, ?, ?, ?, ?)').run(uid, phrase, req.body?.wholeWord === false ? 0 : 1, feedId, folderId, Date.now());
-    res.status(201).json({ id: Number(r.lastInsertRowid), hidden: markMutedRead(db, uid) });
+    res.status(201).json({ id: Number(r.lastInsertRowid), hidden: flagMuted(db, uid) });
   });
 
   // How much each filter has hidden among the last two weeks of stories from feeds you follow.
@@ -842,6 +846,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
 
   api.delete('/mutes/:id', (req, res) => {
     db.prepare('DELETE FROM mutes WHERE id = ? AND user_id = ?').run(num(req.params.id), req.user.id);
+    flagMuted(db, req.user.id); // stories it was hiding come back
     res.status(204).end();
   });
 

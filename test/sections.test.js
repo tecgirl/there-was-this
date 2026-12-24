@@ -115,3 +115,24 @@ test('muted view can narrow to one feed, and mark-all is refused for muted views
   assert.equal(otherFeed.body.items.length, 0);
   assert.equal((await me.call('POST', '/read-all', { scope: 'muted' })).status, 400);
 });
+
+test('muted stories stay unread, leave unread counts, and return when the mute is removed', async () => {
+  const feeds = await me.call('GET', '/feeds');
+  const wire = feeds.body.folders.flatMap((f) => f.feeds).concat(feeds.body.unfiled).find((f) => f.title === 'Wire');
+  const mute = feeds.body.mutes.find((m) => m.phrase === 'bike');
+  assert.ok(mute);
+  const muted = (await me.call('GET', '/items?scope=muted')).body.items;
+  assert.equal(muted.length, 1);
+  assert.equal(muted[0].read, false, 'a muted story is not marked read');
+  const unreadIds = () => me.call('GET', '/items?scope=unread').then((r) => r.body.items.map((i) => i.id));
+  assert.ok(!(await unreadIds()).includes(muted[0].id), 'muted story is left out of the unread list');
+  assert.equal(wire.unread, feeds.body.folders.flatMap((f) => f.feeds).concat(feeds.body.unfiled).find((f) => f.title === 'Wire').unread);
+  // Marking the feed read does not touch the muted story.
+  await me.call('POST', '/read-all', { scope: `feed:${wire.id}` });
+  const afterReadAll = (await me.call('GET', '/items?scope=muted')).body.items;
+  assert.equal(afterReadAll[0].read, false);
+  // Removing the mute brings it back as an unread story.
+  assert.equal((await me.call('DELETE', `/mutes/${mute.id}`)).status, 204);
+  assert.ok((await unreadIds()).includes(muted[0].id), 'removing the mute restores the story as unread');
+  assert.equal((await me.call('GET', '/items?scope=muted')).body.items.length, 0);
+});

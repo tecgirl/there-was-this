@@ -206,7 +206,7 @@
       <button class="x" data-unmute="${m.id}" title="Remove this filter">×</button></div>`).join('');
     dlg.innerHTML = `<div class="dialog-inner">
       <div style="display:flex;justify-content:space-between;align-items:baseline"><h2>Mute filters</h2><button type="button" data-close>Close</button></div>
-      <p>Stories with a muted word or phrase in the title, author or summary are hidden and marked read.</p>
+      <p>Stories with a muted word or phrase in the title, author, summary or article text are hidden. They stay unread, so removing the mute brings them back.</p>
       <div class="section-label">Add a mute filter</div>
       <form class="account-form mute-form">
         <label>Word or phrase<input name="phrase" required minlength="2" maxlength="100" autocomplete="off" placeholder="for example: celebrity gossip"></label>
