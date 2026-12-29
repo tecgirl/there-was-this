@@ -116,16 +116,23 @@
   }
   document.documentElement.dataset.type = getType();
 
-  // Colour palettes. Classic is the built-in paper and ink. Kusokan palettes are three-colour
-  // sets from Sanzo Wada's Dictionary of Color Combinations (haishokusokan.com). Each sets its own
-  // paper and ink for light and dark: light uses the palette's lightest colour as paper and its
-  // darkest as ink; dark swaps them. The third colour is the accent (unread marks and the like).
+  // Colour palettes. Classic is the built-in paper and ink. Kusokan palettes are three-colour sets
+  // from Sanzo Wada's Dictionary of Color Combinations (haishokusokan.com); see style.css.
+  // Each entry: id, name, then its three colours (masthead, sidebar, page) for the menu's swatch.
   var PALETTES = [
-    ['classic', 'Classic'],
-    ['ii-117', 'Kusokan II-117'], ['ii-205', 'Kusokan II-205'], ['ii-179', 'Kusokan II-179'],
-    ['i-135', 'Kusokan I-135'], ['i-190', 'Kusokan I-190'], ['i-203', 'Kusokan I-203'],
-    ['i-208', 'Kusokan I-208'], ['ii-182', 'Kusokan II-182'], ['ii-069', 'Kusokan II-069'],
-    ['ii-194', 'Kusokan II-194'], ['ii-095', 'Kusokan II-095'], ['ii-144', 'Kusokan II-144']
+    ['classic', 'Classic', '#161411', '#B3261E', '#F2EEE3'],
+    ['ii-117', 'II-117', '#111314', '#F58E84', '#F5ECC2'],
+    ['ii-205', 'II-205', '#112F2C', '#CB2F43', '#F0F4E8'],
+    ['ii-179', 'II-179', '#12354E', '#986F2D', '#FFFFFF'],
+    ['i-190', 'I-190', '#111314', '#D96629', '#EBD3A2'],
+    ['i-203', 'I-203', '#555832', '#EEA78C', '#FFEFAE'],
+    ['i-208', 'I-208', '#007190', '#099197', '#F5ECC2'],
+    ['i-135', 'I-135', '#437742', '#97ACC8', '#F5ECC2'],
+    ['ii-182', 'II-182', '#F99D1B', '#96D1AA', '#FFFFFF'],
+    ['ii-069', 'II-069', '#111314', '#EB5324', '#F0F4E8'],
+    ['ii-194', 'II-194', '#111314', '#FFDD00', '#FFFFFF'],
+    ['ii-095', 'II-095', '#111314', '#E31F26', '#FFFFFF'],
+    ['ii-144', 'II-144', '#111314', '#099197', '#FFFFFF']
   ];
   function getPalette() {
     var v = localStorage.getItem('twt-palette');

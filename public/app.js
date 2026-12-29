@@ -1089,9 +1089,18 @@
     sel.addEventListener('change', () => applyType(sel.value));
 
     const palSel = $('#paletteSel');
-    palSel.innerHTML = window.TWT_THEME.palettes.map(([v, n]) => `<option value="${v}">${v === 'classic' ? 'Palette: Classic' : n}</option>`).join('');
+    const opt = ([v, n]) => `<option value="${v}">${n}</option>`;
+    const [classic, ...kusokan] = window.TWT_THEME.palettes;
+    palSel.innerHTML = `${opt(classic)}<optgroup label="Kusokan">${kusokan.map(opt).join('')}</optgroup>`;
     palSel.value = window.TWT_THEME.getPalette();
-    palSel.addEventListener('change', () => window.TWT_THEME.setPalette(palSel.value));
+    // Closed, the menu shows the palette's three colours in a small square; the names are in the open list.
+    const paintSwatch = () => {
+      const [v, name, a, b, c] = window.TWT_THEME.palettes.find((p) => p[0] === palSel.value);
+      palSel.style.backgroundImage = `linear-gradient(90deg, ${a} 33.33%, ${b} 33.33% 66.67%, ${c} 66.67%)`;
+      palSel.title = v === 'classic' ? 'Palette: Classic' : `Palette: Kusokan ${name}`;
+    };
+    palSel.addEventListener('change', () => { window.TWT_THEME.setPalette(palSel.value); paintSwatch(); });
+    paintSwatch();
 
     $('#sidebar').addEventListener('click', async (e) => {
       const t = e.target;
