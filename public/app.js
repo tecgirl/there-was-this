@@ -671,7 +671,7 @@
   }
 
   const typeOptions = () =>
-    window.TWT_THEME.types.map(([v, n]) => `<option value="${v}">Type: ${n}</option>`).join('');
+    window.TWT_THEME.types.map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
 
   function applyType(v) {
     window.TWT_THEME.setType(v);
