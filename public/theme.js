@@ -116,6 +116,29 @@
   }
   document.documentElement.dataset.type = getType();
 
+  // Colour palettes. Classic is the built-in paper and ink. Kusokan palettes are three-colour
+  // sets from Sanzo Wada's Dictionary of Color Combinations (haishokusokan.com). Each sets its own
+  // paper and ink for light and dark: light uses the palette's lightest colour as paper and its
+  // darkest as ink; dark swaps them. The third colour is the accent (unread marks and the like).
+  var PALETTES = [
+    ['classic', 'Classic'],
+    ['ii-117', 'Kusokan II-117'], ['ii-205', 'Kusokan II-205'], ['ii-179', 'Kusokan II-179'],
+    ['i-135', 'Kusokan I-135'], ['i-190', 'Kusokan I-190'], ['i-203', 'Kusokan I-203'],
+    ['i-208', 'Kusokan I-208'], ['ii-182', 'Kusokan II-182'], ['ii-069', 'Kusokan II-069'],
+    ['ii-194', 'Kusokan II-194'], ['ii-095', 'Kusokan II-095'], ['ii-144', 'Kusokan II-144']
+  ];
+  function getPalette() {
+    var v = localStorage.getItem('twt-palette');
+    return PALETTES.some(function (p) { return p[0] === v; }) ? v : 'classic';
+  }
+  function setPalette(v) {
+    localStorage.setItem('twt-palette', v);
+    if (v === 'classic') delete document.documentElement.dataset.palette;
+    else document.documentElement.dataset.palette = v;
+    apply();
+  }
+  if (getPalette() !== 'classic') document.documentElement.dataset.palette = getPalette();
+
   // Reading size: scales story headlines and the article. Stored per browser, applied before paint.
   var SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
   function getSizeIndex() {
@@ -136,5 +159,5 @@
   apply();
   if (getPref() === 'auto') locate(false);
   setInterval(apply, 10 * 60 * 1000);
-  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType, stepSize: stepSize, getSizeIndex: getSizeIndex, sizeCount: SIZES.length };
+  window.TWT_THEME = { getPref: getPref, setPref: setPref, apply: apply, types: TYPES, getType: getType, setType: setType, palettes: PALETTES, getPalette: getPalette, setPalette: setPalette, stepSize: stepSize, getSizeIndex: getSizeIndex, sizeCount: SIZES.length };
 })();

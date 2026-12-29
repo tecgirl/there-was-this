@@ -1088,6 +1088,11 @@
     sel.value = window.TWT_THEME.getType();
     sel.addEventListener('change', () => applyType(sel.value));
 
+    const palSel = $('#paletteSel');
+    palSel.innerHTML = window.TWT_THEME.palettes.map(([v, n]) => `<option value="${v}">${v === 'classic' ? 'Palette: Classic' : n}</option>`).join('');
+    palSel.value = window.TWT_THEME.getPalette();
+    palSel.addEventListener('change', () => window.TWT_THEME.setPalette(palSel.value));
+
     $('#sidebar').addEventListener('click', async (e) => {
       const t = e.target;
       if (t.closest('[data-save-search]')) {

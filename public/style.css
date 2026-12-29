@@ -28,6 +28,45 @@
   color-scheme: dark;
 }
 
+/* ---------- Colour palettes (Kusokan). Classic keeps the defaults above. ---------- */
+/* Each palette sets its paper, ink and accent; the other colours are mixed from those. */
+[data-palette] {
+  --paper: var(--p-paper);
+  --ink: var(--p-ink);
+  --rule: var(--p-ink);
+  --card: color-mix(in srgb, var(--p-paper) 94%, var(--p-ink));
+  --muted: color-mix(in srgb, var(--p-ink) 70%, var(--p-paper));
+  --hair: color-mix(in srgb, var(--p-ink) 25%, var(--p-paper));
+  --select: color-mix(in srgb, var(--p-ink) 14%, var(--p-paper));
+  --accent: var(--p-accent);
+  --unread: var(--p-accent);
+}
+[data-palette='ii-117'] { --p-paper: #F5ECC2; --p-ink: #111314; --p-accent: #F58E84; }
+[data-palette='ii-117'][data-theme='dark'] { --p-paper: #111314; --p-ink: #F5ECC2; --p-accent: #F58E84; }
+[data-palette='ii-205'] { --p-paper: #F0F4E8; --p-ink: #112F2C; --p-accent: #CB2F43; }
+[data-palette='ii-205'][data-theme='dark'] { --p-paper: #112F2C; --p-ink: #F0F4E8; --p-accent: #CB2F43; }
+[data-palette='ii-179'] { --p-paper: #FFFFFF; --p-ink: #12354E; --p-accent: #986F2D; }
+[data-palette='ii-179'][data-theme='dark'] { --p-paper: #12354E; --p-ink: #FFFFFF; --p-accent: #986F2D; }
+[data-palette='i-135'] { --p-paper: #F5ECC2; --p-ink: #437742; --p-accent: #97ACC8; }
+[data-palette='i-135'][data-theme='dark'] { --p-paper: #437742; --p-ink: #F5ECC2; --p-accent: #97ACC8; }
+/* II-182 has no dark colour in the set, so its ink is a deeper shade of the yellow-orange. */
+[data-palette='i-190'] { --p-paper: #EBD3A2; --p-ink: #111314; --p-accent: #D96629; }
+[data-palette='i-190'][data-theme='dark'] { --p-paper: #111314; --p-ink: #EBD3A2; --p-accent: #D96629; }
+[data-palette='i-203'] { --p-paper: #FFEFAE; --p-ink: #555832; --p-accent: #EEA78C; }
+[data-palette='i-203'][data-theme='dark'] { --p-paper: #555832; --p-ink: #FFEFAE; --p-accent: #EEA78C; }
+[data-palette='i-208'] { --p-paper: #F5ECC2; --p-ink: #007190; --p-accent: #099197; }
+[data-palette='i-208'][data-theme='dark'] { --p-paper: #007190; --p-ink: #F5ECC2; --p-accent: #099197; }
+[data-palette='ii-182'] { --p-paper: #FFFFFF; --p-ink: #6E4A0E; --p-accent: #F99D1B; }
+[data-palette='ii-182'][data-theme='dark'] { --p-paper: #6E4A0E; --p-ink: #FFFFFF; --p-accent: #F99D1B; }
+[data-palette='ii-069'] { --p-paper: #F0F4E8; --p-ink: #111314; --p-accent: #EB5324; }
+[data-palette='ii-069'][data-theme='dark'] { --p-paper: #111314; --p-ink: #F0F4E8; --p-accent: #EB5324; }
+[data-palette='ii-194'] { --p-paper: #FFFFFF; --p-ink: #111314; --p-accent: #FFDD00; }
+[data-palette='ii-194'][data-theme='dark'] { --p-paper: #111314; --p-ink: #FFFFFF; --p-accent: #FFDD00; }
+[data-palette='ii-095'] { --p-paper: #FFFFFF; --p-ink: #111314; --p-accent: #E31F26; }
+[data-palette='ii-095'][data-theme='dark'] { --p-paper: #111314; --p-ink: #FFFFFF; --p-accent: #E31F26; }
+[data-palette='ii-144'] { --p-paper: #FFFFFF; --p-ink: #111314; --p-accent: #099197; }
+[data-palette='ii-144'][data-theme='dark'] { --p-paper: #111314; --p-ink: #FFFFFF; --p-accent: #099197; }
+
 * { box-sizing: border-box; }
 
 html, body { height: 100%; margin: 0; }
