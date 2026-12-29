@@ -69,6 +69,11 @@ export function createApp(db) {
 
   app.use(express.json({ limit: '1mb' }));
   app.use(express.text({ type: ['text/xml', 'application/xml', 'text/x-opml', 'text/plain'], limit: '3mb' }));
+  // The page links its scripts and styles with the version number, so a new release is always a new
+  // address and a browser or proxy cache can't pair the new page with an old script.
+  const page = readFileSync(path.join(here, 'public', 'index.html'), 'utf8')
+    .replace(/(src|href)="(theme\.js|app\.js|style\.css|fonts\.css)"/g, `$1="$2?v=${VERSION}"`);
+  app.get(['/', '/index.html'], (req, res) => res.setHeader('Cache-Control', 'no-cache').type('html').send(page));
   // Browsers must check for a newer copy each time, so an update never leaves a mix of old and new files.
 app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.setHeader('Cache-Control', p.includes(`${path.sep}fonts${path.sep}`) ? 'public, max-age=2592000' : 'no-cache') }));
 
