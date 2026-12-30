@@ -116,7 +116,7 @@
   }
   document.documentElement.dataset.type = getType();
 
-  // Colour palettes. Classic is the built-in paper and ink. Kusokan palettes are three-colour sets
+  // Colour palettes. Classic is the built-in paper and ink. Wada palettes are three-colour sets
   // from Sanzo Wada's Dictionary of Color Combinations (haishokusokan.com); see style.css.
   // Each entry: id, name, then its three colours (masthead, sidebar, page) for the menu's swatch.
   var PALETTES = [

@@ -22,7 +22,8 @@ A self-hosted RSS reader with a newspaper look, mute filters, reader view and re
 
 **Mute filters**
 
-- Hide words and phrases everywhere, or only in one feed or section
+- Hide words and phrases everywhere, or only in one feed or section, matching titles, summaries and article text
+- Muted stories stay unread and out of your unread counts, and come back if you remove the filter
 - A Muted view shows what your filters are holding back, and a feed's or section's own muted stories can be opened from its hidden-stories link
 - Opening a muted story marks it read; the Muted list itself has no Mark all read
 
@@ -37,6 +38,7 @@ A self-hosted RSS reader with a newspaper look, mute filters, reader view and re
 **Look and feel**
 
 - Newspaper typefaces to choose from, and text sizes
+- Twelve three-color palettes from the work of Japanese artist and color researcher Sanzo Wada (*A Dictionary of Color Combinations*), alongside the Classic paper and ink; each has a light and a dark version, with text colors chosen to meet WCAG AA contrast
 - Light, dark and Auto themes; Auto follows sunrise and sunset once you share your location
 - Layout that works on a phone, with one pane at a time
 - Version number shown in the sidebar and the Account dialog
