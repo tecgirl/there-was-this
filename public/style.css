@@ -43,6 +43,7 @@
 [data-palette] .list-head { border-bottom-color: var(--dot); }
 /* Small labels on the colour blocks are a step larger and heavier, so they hold up on strong colours. */
 [data-palette] .sidebar :is(.section-label, .count, .mute-row, .version, .made), [data-palette] #sidebar label.check { font-size: 12.5px; font-weight: 500; }
+[data-palette] .sidebar .section-label { letter-spacing: .06em; } /* larger type, same line length */
 [data-palette] .sidebar .count.hot { font-weight: 700; }
 [data-palette] .masthead .dateline { font-size: 12.5px; font-weight: 500; }
 ::placeholder { color: var(--muted); opacity: 1; }
@@ -204,7 +205,7 @@ input, select, textarea {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 250px minmax(300px, 380px) 1fr;
+  grid-template-columns: 264px minmax(300px, 380px) 1fr;
 }
 
 .sidebar, .list, .reader {
@@ -452,7 +453,7 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 /* ---------- Narrow screens ---------- */
 
 @media (max-width: 1000px) {
-  .layout { grid-template-columns: 220px 1fr; grid-template-rows: 1fr 1fr; }
+  .layout { grid-template-columns: 264px 1fr; grid-template-rows: 1fr 1fr; }
   .reader { grid-column: 1 / -1; grid-row: 2; border-top: 3px double var(--rule); }
 }
 @media (max-width: 680px) {
@@ -631,6 +632,9 @@ button { -webkit-tap-highlight-color: transparent; }
 
 .mutes-head { display: flex; justify-content: space-between; align-items: baseline; }
 .link-btn { border: 0; background: none; padding: 0; font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; cursor: pointer; }
+.mutes-head { gap: 8px; }
+.sidebar .mutes-head { letter-spacing: .03em; }
+.mutes-head .link-btn { white-space: nowrap; text-align: left; }
 .link-btn:hover { background: none; color: var(--accent); }
 
 #codeField[hidden] { display: none; }
