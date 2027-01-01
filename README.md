@@ -2,6 +2,10 @@
 
 A self-hosted RSS reader with a newspaper look, mute filters, reader view and related stories.
 
+## Screenshot
+
+![There Was This home screen](docs/screenshots/there-was-this-home.png)
+
 ## Features
 
 **Library**
