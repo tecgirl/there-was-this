@@ -6,7 +6,7 @@ import { refreshFeed, refreshAll } from './lib/feeds.js';
 import { resolveFeed } from './lib/discover.js';
 import { parseOpml, buildOpml } from './lib/opml.js';
 import { readFileSync } from 'node:fs';
-import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, flagMuted, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText, attachBodies } from './lib/items.js';
+import { decodeEntities, excerpt, findRelated, isMuted, loadMutes, recheckMutes, matchesQuery, matchingMutes, readerView, uniqueByLink, coverageCounts, fillFullText, attachBodies } from './lib/items.js';
 import {
   COOKIE, SESSION_DAYS, createSession, destroyOtherSessions, destroySession,
   hashPassword, makeLimiter, parseCookies, userForToken, verifyPassword,
@@ -86,8 +86,9 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     fullTextBusy = true;
     fillFullText(db)
       // New article text can match a mute that only mentions a phrase in the body, so re-check flags.
-      .then(() => {
-        for (const { user_id } of db.prepare('SELECT DISTINCT user_id FROM mutes').all()) flagMuted(db, user_id);
+      .then(async ({ ids }) => {
+        if (!ids.length) return;
+        for (const { user_id } of db.prepare('SELECT DISTINCT user_id FROM mutes').all()) await recheckMutes(db, user_id, ids);
       })
       .catch((e) => console.error('Full text failed', e))
       .finally(() => { fullTextBusy = false; });
@@ -467,7 +468,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         )
         .run(uid, feed.id, folderId, title, uid);
       if (parsed) await refreshFeed(db, feed, RETENTION_DAYS); // first fill; existing feeds already have stories
-      flagMuted(db, uid);
+      await recheckMutes(db, uid);
       res.status(201).json({ id: Number(r.lastInsertRowid), feedUrl: foundAt });
     })
   );
@@ -503,12 +504,12 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
         target = { ...feed, xml_url: found.url };
       }
       const r = await refreshFeed(db, target, RETENTION_DAYS);
-      flagMuted(db, uid);
+      await recheckMutes(db, uid);
       res.json({ url: found.url, added: r.added || 0 });
     })
   );
 
-  api.patch('/feeds/:id', (req, res) => {
+  api.patch('/feeds/:id', async (req, res) => {
     const uid = req.user.id;
     const sub = ownsSub(uid, num(req.params.id));
     if (!sub) return res.status(404).json({ error: 'Not found' });
@@ -524,7 +525,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
          position = CASE WHEN ? THEN (SELECT COALESCE(MAX(position), 0) + 1 FROM subscriptions WHERE user_id = ?) ELSE position END
        WHERE id = ?`
     ).run(title, folderId, moved ? 1 : 0, uid, sub.id);
-    if (moved) flagMuted(db, uid);
+    if (moved) await recheckMutes(db, uid);
     res.status(204).end();
   });
 
@@ -806,7 +807,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
 
   // ----- Mute filters -----
 
-  api.post('/mutes', (req, res) => {
+  api.post('/mutes', async (req, res) => {
     const uid = req.user.id;
     const phrase = String(req.body?.phrase || '').trim().slice(0, 100);
     if (phrase.length < 2) return res.status(400).json({ error: 'Enter at least two characters' });
@@ -822,7 +823,7 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
       feedId = sub.feed_id;
     }
     const r = db.prepare('INSERT INTO mutes (user_id, phrase, whole_word, feed_id, folder_id, created) VALUES (?, ?, ?, ?, ?, ?)').run(uid, phrase, req.body?.wholeWord === false ? 0 : 1, feedId, folderId, Date.now());
-    res.status(201).json({ id: Number(r.lastInsertRowid), hidden: flagMuted(db, uid) });
+    res.status(201).json({ id: Number(r.lastInsertRowid), hidden: await recheckMutes(db, uid) });
   });
 
   // How much each filter has hidden among the last two weeks of stories from feeds you follow.
@@ -849,9 +850,9 @@ app.use(express.static(path.join(here, 'public'), { setHeaders: (res, p) => res.
     res.json({ days: DAYS, total, perMute });
   });
 
-  api.delete('/mutes/:id', (req, res) => {
+  api.delete('/mutes/:id', async (req, res) => {
     db.prepare('DELETE FROM mutes WHERE id = ? AND user_id = ?').run(num(req.params.id), req.user.id);
-    flagMuted(db, req.user.id); // stories it was hiding come back
+    await recheckMutes(db, req.user.id); // stories it was hiding come back
     res.status(204).end();
   });
 
